@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **`examples/README.md` misspelled the main class as `InsituDataset` and called `microscopy/`
+  "the cross-domain companion" when there are three cross-domain examples (#24).** Both were in
+  the first paragraph a visitor reads on GitHub: the class name failed on import when copied
+  into an editor, and the singular companion undersold the domain-general claim that
+  `microscopy/`, `hubble/` and `sdss/` exist to support. The class is now `InSituDataset`, and
+  the intro names all three cross-domain examples.
+
 - **The microscopy example's `--source idr` would have stopped working when EMBL-EBI retires
   its `uk1s3.embassy.ebi.ac.uk` S3 endpoint (#97).** The IDR image has moved to
   `livingobjects.ebi.ac.uk`: same `idr` bucket, same key layout, same path-style anonymous
