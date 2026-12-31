@@ -1,0 +1,36 @@
+name: latest-deps
+
+# What a user gets from `pip install` today. ci.yml installs from uv.lock, so an upstream
+# release that breaks us cannot fail it; this resolves each environment fresh, on its own, and
+# also runs the `remote` tests, which read live public buckets and run nowhere else.
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch: {}
+  pull_request:
+    paths: [pyproject.toml, .github/workflows/latest-deps.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  latest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # One framework per environment, as in ci.yml.
+        include:
+          - extras: "[torch,bench,icechunk,cache,gcsfs]"
+            pytest: "--remote"
+          - extras: "[jax]"
+          - extras: "[tf]"
+          - extras: "[torch,astronomy]"
+    steps:
+      - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@v8.2.0
+      - run: uv venv --python 3.12
+      - run: uv pip install --group dev -e ".${{ matrix.extras }}"
+      - run: uv pip list
+      - run: uv run --no-sync pytest -q ${{ matrix.pytest }}

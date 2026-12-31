@@ -1480,7 +1480,7 @@ class ChunkPool:
         # `__array_finalize__`, and numpy never reads it for behavior (`flush` goes through
         # `_mmap`/`base`), so this is bookkeeping catching up with the rename, not a trick.
         # Pinned by test_a_slot_file_is_named_by_where_it_landed_not_where_it_was_written.
-        cast("np.memmap", backing).filename = os.path.abspath(path)
+        cast("np.memmap", backing).filename = os.path.abspath(path)  # type: ignore[misc]
         return backing
 
     @contextlib.contextmanager
@@ -1795,7 +1795,7 @@ class ChunkPool:
                     # fields as the wider SelectorTuple, so narrow them back for indexing.
                     dst = cast("tuple[slice, ...]", proj.out_selection)
                     src = cast("tuple[slice, ...]", proj.chunk_selection)
-                    out[(mask, *dst[1:])] = tile[(rows, *src[1:])]  # type: ignore[arg-type]
+                    out[(mask, *dst[1:])] = tile[(rows, *src[1:])]
             arrays[var] = out
         offsets = {var: self._geom[var].offset for var in variables}
         return Batch(arrays=arrays, sample_indices=anchor, offsets=offsets)

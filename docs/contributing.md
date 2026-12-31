@@ -114,7 +114,6 @@ uv sync --extra jax-cuda   # the same, on a CUDA box (jax[cuda12])
 uv sync --extra tf         # TF handoff (frameworks.as_tf_dataset)
 uv sync --extra bench      # benchmark suite (xbatcher baseline + plotly + py-spy)
 uv sync --extra docs       # MkDocs site
-uv sync --extra gpu        # CUDA box only: cupy + kvikio zero-copy path
 ```
 
 ### Which platform
