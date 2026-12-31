@@ -421,8 +421,8 @@ def test_a_failing_baseline_does_not_fail_the_suite(tmp_path, monkeypatch) -> No
 
 
 def test_sweep_refuses_a_trajectory_its_child_would_refuse(monkeypatch, capsys) -> None:  # type: ignore[no-untyped-def]
-    """192 steps is three 64-step chunks: val rounds to none, and the 24-step target leaves
-    nothing to draw until six. The child refuses below 384, so the parent must too -- at
+    """192 steps is three 64-step chunks, and the 0.1 val fraction rounds to none until there
+    are six. The child refuses below 384, so the parent must too -- at
     argparse, before an hour of runs, and without a subprocess traceback on top."""
 
     def no_children(*_a: object, **_k: object) -> None:
@@ -437,6 +437,33 @@ def test_sweep_refuses_a_trajectory_its_child_would_refuse(monkeypatch, capsys) 
     err = capsys.readouterr().err
     assert "the val split has nothing to draw" in err
     assert "Use at least 384 samples" in err
+
+
+def test_sweep_checks_every_config_not_just_the_first(monkeypatch, capsys) -> None:  # type: ignore[no-untyped-def]
+    """384 steps clears the size sweep's 64-step chunks; the chunk sweep after it needs more."""
+
+    def no_children(*_a: object, **_k: object) -> None:
+        raise AssertionError("the precheck must refuse before any child runs")
+
+    monkeypatch.setattr(sweep.subprocess, "run", no_children)
+    monkeypatch.setattr(
+        "sys.argv",
+        ["advection_sweep", "--sweeps", "size,chunk", "--device", "cpu", "--n-steps", "384"],
+    )
+    with pytest.raises(SystemExit):
+        sweep.main()
+    assert "Use at least 1536 samples" in capsys.readouterr().err
+
+
+def test_sweep_precheck_counts_the_forecast_horizon() -> None:
+    """At 4-step chunks six chunks split fine, but a 24-step target drops every val anchor."""
+    cfg = next(
+        c
+        for c in sweep._configs({"chunk"}, wb2_range="0,4000")
+        if c["source"] == "synthetic" and c["sample_chunk"] == 4
+    )
+    with pytest.raises(ValueError, match="Use at least 132 samples"):
+        sweep.require_scorable(cfg, 24)
 
 
 def test_sweep_default_trajectory_clears_every_config() -> None:

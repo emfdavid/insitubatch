@@ -162,3 +162,11 @@ def test_the_size_the_refusal_names_actually_works(tmp_path) -> None:
         assert sum(int(b.arrays["t2m"].shape[0]) for b in ds.val) > 0
     finally:
         ds.close()
+
+
+def test_a_narrow_sample_range_is_refused_at_setup(tmp_path) -> None:
+    """A long archive read through a window too short to score, the real-store failure."""
+    url = f"file://{tmp_path}/long.zarr"
+    make_advection_store(url, n_steps=768, size=16, seed=0)
+    with pytest.raises(ValueError, match=r"samples \[0, 96\).*Widen it to at least"):
+        forecast_dataset(url, batch_size=8, sample_range=(0, 96))

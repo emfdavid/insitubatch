@@ -10,8 +10,8 @@
     probe.
   - `bench.advection_sweep --n-steps 192` passed its own precheck, which claimed to catch
     exactly this, and then died in the child with a `CalledProcessError` stacked on top of the
-    real message. The precheck's `3 * sample_chunk` bound ignored the 24-step horizon; the true
-    minimum is 384.
+    real message. Three 64-step chunks round the 0.1 val fraction to none; it takes six, 384
+    steps. (On the sweep's finest chunks the 24-step horizon raises the minimum further.)
   - `examples.microscopy` with fewer than 6 Z-planes (`--n-planes`, or a narrow
     `--sample-range` on the IDR image) trained a full run and only then refused in `evaluate`.
 
@@ -20,7 +20,9 @@
   at argparse, before any run starts. The move also fixes a latent bug in #71's solver: its
   stand-in geometry lengthened axis 0 rather than the sample axis, so on a middle-axis layout
   like the IDR mask (Z-chunk 30 behind a T axis chunked 1) it named 30 samples where 180 are
-  needed. No example hit this yet, because only advection (axis 0) called it.
+  needed. No example hit this yet, because only advection (axis 0) called it. And a refused
+  `--sample-range` is now described and solved as the window it is: it used to report the whole
+  array ("use at least 6 samples; you have 236") for a three-plane window.
 
 - **`examples/README.md` misspelled the main class as `InsituDataset` and called `microscopy/`
   "the cross-domain companion" when there are three cross-domain examples (#24).** Both were in
