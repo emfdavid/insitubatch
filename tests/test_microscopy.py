@@ -116,3 +116,18 @@ def test_the_depth_the_refusal_names_actually_works(tmp_path) -> None:
         assert sum(int(b.arrays["raw"].shape[0]) for b in ds.val) > 0
     finally:
         ds.close()
+
+
+def test_a_narrow_sample_range_is_refused_and_a_workable_one_is_honoured(tmp_path) -> None:
+    """The real image is deep enough; it is ``--sample-range`` that a reader narrows too far."""
+    url = f"file://{tmp_path}/deep.zarr"
+    make_cells_store(url, n_planes=20, size=16, mask_chunk=4, seed=0)
+    store = obstore_store(url)
+    with pytest.raises(ValueError, match=r"at least 6 samples, \[10, 16\)"):
+        segmentation_dataset(store, batch_size=4, sample_range=(10, 13))
+    ds = segmentation_dataset(store, batch_size=4, sample_range=(10, 16), shuffle=False)
+    try:
+        ds.set_epoch(0)
+        assert {int(i) for b in ds.all for i in b.sample_indices} == set(range(10, 16))
+    finally:
+        ds.close()
