@@ -95,8 +95,7 @@ def _zi_chunk_coords(geom: ArrayGeometry, lo: int, hi: int) -> set[tuple[int, ..
     mins = (lo, *([0] * (len(shape) - 1)))
     maxs = (hi + 1, *shape[1:])
     transform = zi.IndexTransform.identity(zi.IndexDomain(inclusive_min=mins, exclusive_max=maxs))
-    resolved = zi.iter_chunk_transforms(transform, _logical_grids(geom))
-    return {coords for coords, _sub, _out in resolved}
+    return {p.chunk_coords for p in zi.plan_chunks(transform, _logical_grids(geom))}
 
 
 def _planner_chunk_coords(geom: ArrayGeometry, anchor: int, ref_spc: int) -> set[tuple[int, ...]]:
@@ -138,7 +137,7 @@ CASES: list[tuple[str, ArrayGeometry, int]] = [
 
 @pytest.mark.parametrize("geom,ref_spc", [(g, r) for _, g, r in CASES], ids=[c[0] for c in CASES])
 def test_planner_matches_zarr_indexing_per_anchor(geom: ArrayGeometry, ref_spc: int) -> None:
-    """Every anchor's resolved chunk set matches ``iter_chunk_transforms`` exactly."""
+    """Every anchor's resolved chunk set matches ``plan_chunks`` exactly."""
     saw_nonempty = False
     for anchor in range(_n_ref_chunks(geom, ref_spc)):
         lo, hi = _read_window(geom, anchor, ref_spc)
@@ -190,11 +189,13 @@ def test_scattered_sample_read_amplification() -> None:
     transform = zi.IndexTransform.from_shape((n, inner)).oindex[picks]
     out = np.zeros((picks.size, inner), dtype=np.float32)
     touched: set[int] = set()
-    for chunk_coords, sub_t, out_idx in zi.iter_chunk_transforms(transform, grids):
-        chunk_sel, out_sel, _drop = zi.sub_transform_to_selections(sub_t, out_idx)
-        tile = data[chunk_coords[0] * spc : (chunk_coords[0] + 1) * spc]  # one stored chunk
-        out[out_sel] = tile[chunk_sel]
-        touched.add(chunk_coords[0])
+    rows = zi.plan_chunks(transform, grids).partition().sets[0]
+    assert isinstance(rows, zi.IndexedSet)
+    for i, (cid, start) in enumerate(zip(rows.chunk, rows.chunk_start, strict=True)):
+        tile = data[cid * spc : (cid + 1) * spc]  # one stored chunk
+        run = rows.run(i)
+        out[rows.positions[run]] = tile[rows.index[run] - start]
+        touched.add(int(cid))
     np.testing.assert_array_equal(out, data[picks])
 
     # ...but the cost is IO, not indices: serving those picks reads every touched

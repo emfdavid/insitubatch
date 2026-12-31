@@ -72,12 +72,10 @@ jax-cuda = [
 ]
 tf = [
     "tensorflow>=2.16",
-]
-# GPU-native path (zero-copy chunk -> cupy -> dlpack -> torch, optional nvCOMP
-# decode). Pulls CUDA wheels; only resolvable on a CUDA box, hence isolated here.
-gpu = [
-    "cupy-cuda12x>=13.0",
-    "kvikio-cu12>=24.10",
+    # `import tensorflow` raises on numpy 2.6 through TF 2.22.1, and TF declares no upper
+    # bound, so an unpinned install is broken (tensorflow/tensorflow#131900). Fixed on TF main
+    # by #131183; drop this cap once a release carrying it (2.22.2 or 2.23) is our floor.
+    "numpy<2.6",
 ]
 # Virtual-zarr views over GRIB/NetCDF so the engine only ever speaks zarr-async.
 virtual = [
@@ -131,7 +129,11 @@ astronomy = [
     # kerchunk translator to read the list-valued struct field specs
     # (zarr-developers/VirtualiZarr#1037) and v2.7.2 fixed the bytes-codec byte order the
     # struct then gets written with (#1047, #1048).
-    "virtualizarr>=2.7.2",
+    #
+    # <2.8 because 2.8 rewrote FITSParser: it refuses binary tables outright (which
+    # tests/test_fits_bintable.py covers) and drops `reader_options` (which the Hubble build
+    # uses for anonymous S3).
+    "virtualizarr>=2.7.2,<2.8",
     # The other half of that fix: zarr's bytes codec only byte-swaps the *fields* of a
     # structured dtype from v3.3.0 (zarr-developers/zarr-python#4142). Older zarr silently
     # delivers big-endian FITS bytes under native-order labels, i.e. wrong numbers.
@@ -157,7 +159,7 @@ dev = [
     # Test-only: the parity oracle in tests/test_zarr_indexing_parity.py checks our
     # read planner against zarr's standalone index-transform package. Pure Python
     # (numpy only), never imported by src/ -- it is not a runtime dependency.
-    "zarr-indexing>=0.1",
+    "zarr-indexing>=0.3",
 ]
 
 [build-system]

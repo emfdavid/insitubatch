@@ -57,7 +57,7 @@ Contributor-facing rules (scope limits, dev setup, AI policy) live in
   `pytest -q --ignore=tests/test_tf.py`, then `pytest -q tests/test_tf.py`. CI gives each
   framework its own job and so never hits it.
 - Pre-commit (ruff + mypy): `uv run pre-commit install` once; runs on every commit.
-- Build: `uv build`. Sync env: `uv sync` (extras: `--extra torch`, `--extra gpu`).
+- Build: `uv build`. Sync env: `uv sync` (extras: `--extra torch`, `--extra jax`).
 - Python ≥ 3.12, src layout (`src/insitubatch/`), build backend `uv_build`.
 - mypy is clean and enforced — keep it that way (use precise types, not `Any`,
   except for genuine third-party passthrough kwargs).

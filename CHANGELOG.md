@@ -24,6 +24,21 @@
   `--sample-range` is now described and solved as the window it is: it used to report the whole
   array ("use at least 6 samples; you have 236") for a three-plane window.
 
+- **Dependency refresh: tested on zarr 3.5, numpy 2.5, torch 2.16, JAX 0.12 and TensorFlow
+  2.22.** Two extras gain an upper bound because an unbounded install is broken today:
+  - `tf` caps `numpy<2.6`. TensorFlow through 2.22.1 fails to import on numpy 2.6 and declares
+    no bound itself (tensorflow/tensorflow#131900).
+  - `astronomy` caps `virtualizarr<2.8`, whose rewritten FITS parser refuses binary tables and
+    drops the `reader_options` the Hubble build uses.
+
+- **Removed the `gpu` extra.** It installed cupy and kvikio, which nothing in the package
+  imports, and its CUDA 12 bindings cannot be installed alongside torch 2.11 or later. It comes
+  back with the GPU decode path that would use it.
+
+- **A weekly CI job installs the latest release of every dependency, as `pip install` does, and
+  runs the `remote` tests against live public stores (#100).** The rest of CI installs from
+  `uv.lock`, so neither an upstream release nor a moved bucket could fail it.
+
 - **`examples/README.md` misspelled the main class as `InsituDataset` and called `microscopy/`
   "the cross-domain companion" when there are three cross-domain examples (#24).** Both were in
   the first paragraph a visitor reads on GitHub: the class name failed on import when copied

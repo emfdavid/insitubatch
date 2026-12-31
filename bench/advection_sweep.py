@@ -517,7 +517,7 @@ def main() -> None:
                     ceiling=do_ceiling,
                 )
                 label = f"[{i + 1}/{len(configs)}] {cfg['sweep']} {cfg['geom']}"
-                extra = {
+                extra: dict[str, Any] = {
                     k: cfg[k] for k in ("max_inflight", "sample_chunk", "inner_chunk") if k in cfg
                 }
                 if cfg.get("batch_size") is not None:

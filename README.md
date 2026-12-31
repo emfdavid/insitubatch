@@ -57,7 +57,6 @@ pip install "insitubatch[tf]"            # + TensorFlow adapter
 pip install "insitubatch[cache]"         # stronger cross-run cache invalidation -- see Caching
 pip install "insitubatch[icechunk]"      # icechunk_store()
 pip install "insitubatch[arraylake]"     # arraylake_store()
-pip install "insitubatch[gpu]"           # CUDA box only: cupy + kvikio
 ```
 
 Install **one** framework adapter per environment: torch, JAX and TensorFlow load duplicate

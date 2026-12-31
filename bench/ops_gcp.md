@@ -409,7 +409,7 @@ gcloud compute instances create "$GPU_INSTANCE" \
 gcloud compute ssh "$GPU_INSTANCE" --zone="$ZONE"
 ```
 
-On the box, mount the local SSD (§6), install with the GPU extra, and run the same advection
+On the box, mount the local SSD (§6), install torch and its CUDA wheel, and run the same advection
 training as the AWS GPU section — `--device cuda`, `--cache-dir /mnt/nvme/cache`, a finite
 `--sample-range`:
 
