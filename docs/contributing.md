@@ -171,11 +171,11 @@ CI does exactly this: one job per framework, plus a lint/types job that installs
 but runs no pytest (mypy does not import the frameworks, so co-installation is harmless
 there). Tests for an absent framework `importorskip`-skip, so a core-only run is a valid run.
 
-**Free-threaded (3.13t).** If you touch `ChunkPool`, the scheduler, or anything that
+**Free-threaded (3.14t).** If you touch `ChunkPool`, the scheduler, or anything that
 publishes chunk readiness across threads, run the free-threaded job too — the pool's
 lock discipline and its cross-thread readiness signalling are exactly what it exercises. The full recipe (a separate
 `.venv-ft`, and why you must assert the GIL is actually off before trusting the run) is in
-the [README](https://github.com/emfdavid/insitubatch#free-threaded-313t). CI mirrors it.
+the [AWS runbook, §7b](https://github.com/emfdavid/insitubatch/blob/main/bench/ops_aws.md). CI mirrors it.
 
 **The docs site is CI too.** `mkdocs build --strict` runs on every pull request, and
 `--strict` promotes a broken link or an orphaned page to a build failure — so a

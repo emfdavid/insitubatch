@@ -81,20 +81,18 @@ jobs:
       - run: uv sync --python ${{ matrix.python }} ${{ matrix.extras }}
       - run: uv run --python ${{ matrix.python }} pytest -q
 
-  # Free-threaded 3.13t: the real test of the pool's lock-free disjoint scatter +
+  # Free-threaded 3.14t: the real test of the pool's lock-free disjoint scatter +
   # lock-published readiness. torch/bench have no free-threaded wheels yet, so this
   # job is core-deps-only (the torch tests skip via importorskip).
   #
-  # numcodecs publishes no cp313t wheel, so it compiles from sdist -- ~6 min, which is the
-  # whole job and the workflow's critical path. The uv cache holds that build; see the
-  # cache-suffix note below for what makes it reachable.
+  # 3.14t, not 3.13t: zarr 3.4+ depends on msgspec, which does not build free-threaded before
+  # 3.14, and numpy, pandas, obstore and numcodecs publish free-threaded wheels only from there.
   test-freethreaded:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      # numcodecs has not declared itself GIL-safe, so importing the codec stack
-      # would otherwise re-enable the GIL on 3.13t. Force it off to genuinely
-      # exercise free-threaded execution (its codecs already release the GIL).
+      # An extension that has not declared itself GIL-safe re-enables the GIL on import.
+      # Force it off so that one such dependency cannot turn this job into a GIL run.
       PYTHON_GIL: "0"
     steps:
       - uses: actions/checkout@v6
@@ -107,11 +105,11 @@ jobs:
           # wheels built from source. The 3.12 jobs build nothing (everything has a wheel),
           # so whichever finishes first stores an ~12 KB cache under the shared key and the
           # rest, this one included, are refused as duplicates. The suffix separates it, so
-          # the numcodecs/pyyaml/librt builds below are stored once and restored after.
+          # anything this job does build from source is stored once and restored after.
           cache-suffix: freethreaded
-      - run: uv sync --python 3.13t
+      - run: uv sync --python 3.14t
       # Fail loudly if the GIL is actually still on -- otherwise the run below is a
       # no-op masquerading as a free-threading test.
       - name: assert the GIL is disabled
-        run: uv run --python 3.13t python -c "import sys, zarr, numcodecs; assert not sys._is_gil_enabled(), 'GIL re-enabled'; print('GIL-free OK')"
-      - run: uv run --python 3.13t pytest -q
+        run: uv run --python 3.14t python -c "import sys, zarr, numcodecs; assert not sys._is_gil_enabled(), 'GIL re-enabled'; print('GIL-free OK')"
+      - run: uv run --python 3.14t pytest -q

@@ -428,6 +428,9 @@ and **pin the interpreter on `uv run`**, exactly as the README's "Free-threaded
 (3.13t)" section (numcodecs re-enables the GIL on import — see the
 [numcodecs GIL gate] note — so the GIL must be forced off):
 
+These 3.13t commands need a lock with zarr < 3.4 (see `ops_aws.md` §7b); they have not been
+rerun on 3.14t.
+
 ```bash
 # once: build the FT env on the free-threaded interpreter
 uv python install 3.13t

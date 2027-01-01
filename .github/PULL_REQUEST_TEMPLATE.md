@@ -36,6 +36,6 @@
       is broken (numpy `Batch`, O(chunks) hot path, parallelism in the event loop, vectorized
       GIL-releasing chunk transforms, no dask / no reshard / no `xr.DataArray`)
 - [ ] Touches `ChunkPool`, the scheduler, or cross-thread readiness → the free-threaded
-      (3.13t) run passes
+      (3.14t) run passes
 - [ ] Performance claim? The hardware (incl. vCPU count), store, chunk geometry, loader
       config, **and a control run** are in the description above

@@ -23,7 +23,7 @@ reproduce the benchmark paying only their own egress.
 - [5. S3 gateway endpoint](#5-recommended-free-s3-gateway-endpoint--keeps-s3-traffic-on-aws-no-nategress)
 - [6. Launch the box](#6-launch-spot-latest-amazon-linux-2023-public-ip)
 - [7. On the box: install + bench](#7-on-the-box--mount-nvme-install-generate-bench)
-- [7b. Free-threaded (3.13t)](#7b-free-threaded-313t--tests--probe-acceptance-gil-off)
+- [7b. Free-threaded (3.14t)](#7b-free-threaded-314t--tests--probe-acceptance-gil-off)
 - [7c. Perf re-confirmation](#7c-perf-re-confirmation--the-merge-gate-gil-build)
 - [8. Back to local](#8-back-to-local)
 - [9. S3 Express One Zone](#9-s3-express-one-zone--the-io-ceiling-stress-test)
@@ -224,37 +224,32 @@ scp ec2-user@$IP:/home/ec2-user/insitubatch/bench/results/suite.jsonl bench/resu
 
 ```
 
-## 7b. Free-threaded (3.13t) — tests + probe acceptance, GIL off
+## 7b. Free-threaded (3.14t) — tests + probe acceptance, GIL off
 
 Validates the V2 scheduler under genuine GIL-free execution and re-measures the
-probe with the GIL disabled. **The catch:** `numcodecs` has no free-threaded wheel
-yet, so it *compiles from sdist* on 3.13t → the box needs a C/C++ toolchain (AL2023
-ships none by default). And on import it *re-enables the GIL* (not yet declared
-GIL-safe), so we force it off with `PYTHON_GIL=0` and assert that it took.
+probe with the GIL disabled. Use 3.14t: zarr 3.4+ depends on `msgspec`, which does not
+build on 3.13t. An extension that has not declared itself GIL-safe re-enables the GIL on
+import, so we force it off with `PYTHON_GIL=0` and assert that it took.
 
 ```bash
-# --- toolchain for the numcodecs sdist build (the bit AL2023 lacks) ---
-# or: sudo dnf groupinstall -y "Development Tools"
-sudo dnf install -y gcc gcc-c++
-
 # --- a SEPARATE env so the 3.12 .venv stays intact. torch/bench have no FT wheels
 #     yet, so this is core-deps-only (the torch tests skip via importorskip). ---
-uv python install 3.13t
+uv python install 3.14t
 # survives stop/start (NVMe /mnt is wiped)
 export FT_ENV="$HOME/insitu-ft"
-UV_PROJECT_ENVIRONMENT="$FT_ENV" uv sync --python 3.13t
+UV_PROJECT_ENVIRONMENT="$FT_ENV" uv sync --python 3.14t
 
 # --- prove the GIL is actually off (else everything below is a GIL-on no-op) ---
-PYTHON_GIL=0 UV_PROJECT_ENVIRONMENT="$FT_ENV" uv run --python 3.13t \
+PYTHON_GIL=0 UV_PROJECT_ENVIRONMENT="$FT_ENV" uv run --python 3.14t \
   python -c "import sys, zarr, numcodecs; assert not sys._is_gil_enabled(); print('GIL-free OK')"
 
 # --- 1) run the suite GIL-free on the box (the pool's concurrent-scatter race test
 #        runs for real here) ---
-PYTHON_GIL=0 UV_PROJECT_ENVIRONMENT="$FT_ENV" uv run --python 3.13t pytest -q
+PYTHON_GIL=0 UV_PROJECT_ENVIRONMENT="$FT_ENV" uv run --python 3.14t pytest -q
 
 # --- 2) rerun the probe acceptance GIL-free (owner creds -> no request_payer);
 #        --cache-dir adds the cross-epoch cache section (cold vs cached epoch) ---
-PYTHON_GIL=0 UV_PROJECT_ENVIRONMENT="$FT_ENV" uv run --python 3.13t \
+PYTHON_GIL=0 UV_PROJECT_ENVIRONMENT="$FT_ENV" uv run --python 3.14t \
   python -m bench.probe_decode --url "s3://$BUCKET/era5_fatspatial.zarr" --var t2m \
   --max-chunks 16 --repeats 5 --decode-threads 8 --block-chunks 2 \
   --max-inflight 8,16,32,64,128 --no-raw --cache-dir /mnt/nvme/ft-cache
@@ -270,7 +265,7 @@ Optional, to profile GIL-free with `probe_decode --profile` (py-spy `--native`
 self-attaches via ptrace, blocked by the default `ptrace_scope=1`):
 ```bash
 sudo sysctl kernel.yama.ptrace_scope=0
-PYTHON_GIL=0 UV_PROJECT_ENVIRONMENT="$FT_ENV" uv run --python 3.13t \
+PYTHON_GIL=0 UV_PROJECT_ENVIRONMENT="$FT_ENV" uv run --python 3.14t \
   python -m bench.probe_decode --url "s3://$BUCKET/era5_fatspatial.zarr" --var t2m \
   --max-chunks 16 --repeats 3 --block-chunks 2 --max-inflight 32 --no-raw \
   --profile /mnt/nvme/ft-probe.svg
@@ -437,7 +432,7 @@ uv run python -c "import torch; print(torch.cuda.is_available())"  # expect True
 #
 # Why not bake CUDA torch into an extra? `[tool.uv.sources]` index pins are GLOBAL
 # per-package, so pinning torch -> the cu124 index would drag the CPU `torch` extra,
-# CI's Linux runners, AND the 3.13t free-threaded job (which the cu index has no
+# CI's Linux runners, AND the 3.14t free-threaded job (which the cu index has no
 # wheels for) onto CUDA. Keeping the lock CPU-clean and swapping at install time on
 # the box is the one-obvious-way. (jax: `uv pip install "jax[cuda12]"`; tf already
 # auto-uses the GPU once the driver is visible — `tensorflow[and-cuda]` if you need
