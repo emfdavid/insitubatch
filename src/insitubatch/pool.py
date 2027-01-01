@@ -982,6 +982,7 @@ class ChunkPool:
 
     @property
     def resident_chunks(self) -> int:
+        """How many sample-axis positions the pool holds right now, across all variables."""
         with self._cv:
             return len(self._positions())
 
@@ -999,6 +1000,7 @@ class ChunkPool:
 
     @property
     def resident_bytes(self) -> int:
+        """Decoded bytes the pool holds right now, edge padding included."""
         with self._cv:
             return self._bytes
 
@@ -1678,12 +1680,10 @@ class ChunkPool:
         Fail-fast: a fetch/decode error on any tile poisons its outer chunk; the
         consumer's ``wait_ready`` surfaces it on the main thread.
 
-        It records the error and **nothing else**. The old version also set
-        ``ready = True`` -- because "stop waiting" and "safe to evict" shared one flag,
-        the only way to wake a waiter was to declare the slot a finished cache entry,
-        while sibling tile tasks were still writing into it (#33). ``wait_ready`` keys
-        off ``error`` independently of state, so waiters still wake immediately; the
-        slot is disposed of by :meth:`_advance` once it quiesces.
+        It records the error and **nothing else**. ``wait_ready`` keys off ``error``
+        independently of state, so a waiter wakes at once without the slot being declared
+        a finished cache entry while sibling tile tasks are still writing into it (#33).
+        The slot is disposed of by :meth:`_advance` once it quiesces.
         """
         with self._cv:
             slot = self._slots.get((array, chunk_index))
@@ -1732,8 +1732,8 @@ class ChunkPool:
         iteration's claim (#35), which is the same race with a concurrent producer
         instead of a previous epoch.
 
-        Wakes on: READY and referenced by ``owner``; the chunk failed (:meth:`fail`,
-        which no longer has to fake readiness to get here); or the pool was poisoned
+        Wakes on: READY and referenced by ``owner``; the chunk failed
+        (:meth:`fail`); or the pool was poisoned
         (:meth:`set_error`, covering a driver death before this chunk was allocated).
         A key that is simply absent means the driver has not admitted it yet -- keep
         waiting, as before.
@@ -1783,8 +1783,8 @@ class ChunkPool:
                 slot = self._slots[(geom.path, int(cid))]
                 rows = within[mask]
                 # One coalesced write per stored tile. A slot that holds a whole array
-                # (transformed, or revived) is simply a 1-tile grid, so this is the same
-                # single fancy-index the assembled path used to do -- no special case.
+                # (transformed, or revived) is simply a 1-tile grid, so it is one
+                # fancy-index with no special case.
                 # A tiled slot's tiles sit on the SOURCE stored-chunk grid; a whole-chunk
                 # slot has one tile on the output grid (`output_geometry` sets post-transform
                 # chunks to the full inner shape, making it a 1x1 grid).

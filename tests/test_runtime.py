@@ -333,7 +333,7 @@ def test_a_pass_reports_itself(write_zarr):
     assert st.wall_s > 0
     # Every tile is fetched and decoded, so both stages must have registered something.
     assert st.times.fetch_wait_s > 0
-    assert st.depths.inflight_peak > 0  # previously unreachable: lived and died on Scheduler
+    assert st.depths.inflight_peak > 0
     assert st.depths.max_inflight == ds.scheduler_config.max_inflight
     assert st.depths.batch_queue_capacity == ds.prefetch_depth
     assert st.depths.batch_queue_samples > 0
@@ -434,11 +434,10 @@ def test_format_pass_survives_an_unbounded_budget():
 def test_an_abandoned_pass_still_reports(write_zarr):
     """A `break` out of the loop must still leave a report behind.
 
-    Found by writing the tuning-guide example. The report used to be built *after* the
-    `with`, and an early break throws GeneratorExit at the yield: it unwinds through the
-    `with` (so the scheduler closed correctly) but skipped everything that merely followed
-    it, leaving `last_pass` as None. Backwards -- a pass you abandoned is usually one you
-    abandoned *because* it was slow, which is exactly when you want the diagnosis.
+    The report is built inside the `with`, because an early break throws GeneratorExit at
+    the yield: it unwinds through the `with` but skips whatever merely follows it, which
+    would leave `last_pass` as None. A pass you abandoned is usually one you abandoned
+    *because* it was slow, which is exactly when you want the diagnosis.
     """
     url, _ = write_zarr(n=160, spc=8)
     store = obstore_store(url)
@@ -655,11 +654,9 @@ def test_a_saturated_inflight_budget_says_the_store_may_be_the_floor():
 def test_concurrent_passes_report_their_own_residency(write_zarr) -> None:
     """Two iterations share a pool; neither may report the other's work as its own.
 
-    Every counter behind `PassStats` used to live on the `ChunkPool`, which several
-    iterations hold at once, and the reset that made them per-epoch ran at each pass's
-    *start* -- so the second pass zeroed the first's totals mid-flight and then reported the
-    union under its own split's name. Measured before the fix: a `val` pass whose true
-    residency peak is 4 reported 35, the pool's.
+    The counters behind `PassStats` belong to the pass, not to the `ChunkPool` several
+    iterations hold at once. Kept on the pool, a second pass would zero the first's totals
+    as it started and then report the union under its own split's name.
 
     The interleaving is what makes it a shared pool, so the assertion is on attribution
     rather than on an exact count: a pass can never hold more than it alone touched.

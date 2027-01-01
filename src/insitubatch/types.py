@@ -20,6 +20,8 @@ from zarr.core.indexing import ChunkProjection
 
 
 class SplitName(StrEnum):
+    """The three splits a :class:`SplitManifest` records: ``train``, ``val`` and ``test``."""
+
     TRAIN = "train"
     VAL = "val"
     TEST = "test"

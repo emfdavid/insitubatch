@@ -1,12 +1,12 @@
 """Reusable batch-output buffers.
 
-``pool.gather`` used to allocate a fresh array per variable per batch. The cost is not the
-allocation call -- ``np.empty`` only reserves address space -- but what glibc does with a
-request above its 32 MiB dynamic ``mmap`` threshold: it ``mmap``s the batch and ``munmap``s it
-on free, **every batch**. A syscall trace confirms it directly (128 MiB batches, 12-batch
-epoch): 12 ``mmap``/``munmap`` pairs of the full buffer without the pool, 2 with it, and the
-count tracks batches rather than dataset size. Paid per batch, that is a fresh page set to
-fault in plus ``munmap``'s TLB work.
+``pool.gather`` takes its output arrays from here rather than allocating one per variable per
+batch. The cost this avoids is not the allocation call -- ``np.empty`` only reserves address
+space -- but what glibc does with a request above its 32 MiB dynamic ``mmap`` threshold: it
+``mmap``s the batch and ``munmap``s it on free, **every batch**. A syscall trace confirms it
+directly (128 MiB batches, 12-batch epoch): 12 ``mmap``/``munmap`` pairs of the full buffer
+without the pool, 2 with it, and the count tracks batches rather than dataset size. Paid per
+batch, that is a fresh page set to fault in plus ``munmap``'s TLB work.
 
 Below the threshold the freed block is recycled on the heap instead and reuse buys nothing --
 it costs about 2-3%.

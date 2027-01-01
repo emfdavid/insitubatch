@@ -118,10 +118,9 @@ def test_user_code_never_runs_on_the_shared_event_loop(tmp_path):
     """A ``chunk_transform`` must not execute on zarr's process-global loop.
 
     Publishing an assembled chunk runs the assembly memcpy, the user transform and the
-    mmap write-back. The scheduler now shares zarr's loop with the whole process, so doing
-    any of that on the loop thread stalls every other zarr caller -- the exact shared-fate
-    failure the loop consolidation is meant to avoid. Regression: an earlier draft
-    delivered inline unconditionally and ran user code on ``zarr_io``.
+    mmap write-back. The scheduler shares zarr's loop with the whole process, so doing
+    any of that on the loop thread stalls every other zarr caller -- so delivery
+    that does this work runs on the executor.
     """
     import threading
 

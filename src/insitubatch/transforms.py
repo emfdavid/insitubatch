@@ -219,12 +219,14 @@ class StandardScaler:
             )
 
     def save(self, path: str | Path) -> None:
+        """Write the statistics to ``path`` as ``.npz``. ``eps`` and ``cache_key`` are not saved."""
         flat = {f"{k}.mean": v for k, v in self.mean.items()}
         flat.update({f"{k}.std": v for k, v in self.std.items()})
         np.savez(path, **flat)  # type: ignore[arg-type]  # np stub collides **kwds w/ allow_pickle
 
     @classmethod
     def load(cls, path: str | Path) -> StandardScaler:
+        """Build a scaler from statistics written by :meth:`save`."""
         d = np.load(path)
         mean = {k[:-5]: d[k] for k in d.files if k.endswith(".mean")}
         std = {k[:-4]: d[k] for k in d.files if k.endswith(".std")}

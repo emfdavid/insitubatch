@@ -417,13 +417,10 @@ def test_val_view_is_deterministic_train_shuffles(write_zarr) -> None:
 
 # --- batch draw policy across shuffle-block boundaries -------------------------------------
 #
-# Batches used to be drawn *within* each block (`for start in range(rstart, rstop, bs)`), so
-# every block whose row count was not a multiple of batch_size ended in a short batch -- one
-# per block, not one per epoch, and up to three distinct shapes once the epoch's own short
-# final block is counted. That is a fixed-shape consumer's problem (torch.compile / jax.jit
-# retrace per shape, and the retrace cache never settles) and a silent one: sample-once still
-# held, so nothing failed. Batches are now drawn over the whole epoch order, with block
-# readiness and release driven off a frontier.
+# Batches are drawn over the whole epoch order, with block readiness and release driven off a
+# frontier, so only the epoch's last batch is short. Drawing them within each block would leave
+# one short batch per block and up to three distinct shapes. That hurts fixed-shape consumers
+# (torch.compile / jax.jit retrace per shape) and does it silently: sample-once still holds.
 
 _STRADDLE = [
     # (n, spc, block_chunks, batch_size) -- rows/block deliberately not a multiple of bs
@@ -518,10 +515,9 @@ def test_a_completed_epoch_leaves_no_block_pinned(
 ) -> None:
     """The release frontier must drain on its own -- not be rescued by the epoch backstop.
 
-    Release is now conditional (``blocks[freed].rstop <= stop_row``) where it used to be
-    unconditional per block, so "a block never released" is newly reachable: it would not
-    raise, it would starve the next epoch's admission, which parks on a full budget awaiting
-    a release that never comes.
+    Release is conditional (``blocks[freed].rstop <= stop_row``), so "a block never
+    released" is reachable: it would not raise, it would starve the next epoch's admission,
+    which parks on a full budget awaiting a release that never comes.
 
     Asserting that is harder than it looks. ``_iterate`` calls ``pool.release_owner(owner)`` at the
     *start* of every epoch precisely to absorb pins an aborted epoch leaked, so any test that

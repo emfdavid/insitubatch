@@ -40,12 +40,10 @@ def test_fsspec_store_round_trips_an_epoch(write_zarr) -> None:
 
 
 def test_scheduler_drives_both_backends_on_zarr_loop(write_zarr) -> None:
-    # Regression for the cross-loop crash, restated for the consolidated design. A
-    # genuinely-async fsspec store (gcsfs, or the local async wrapper here) binds its
-    # session to the loop that first awaits it -- zarr's -- which used to force a
-    # per-read bridge off our own loop. The scheduler now *runs on* that loop, so both
-    # backends are a plain inline await and there is no routing decision left to make.
-    # This pins the property the bridge used to provide: same loop, either backend.
+    # Regression: a store driven from two event loops crashes. A genuinely-async fsspec
+    # store (gcsfs, or the local async wrapper here) binds its session to the loop that
+    # first awaits it -- zarr's. The scheduler runs on that loop, so both backends are a
+    # plain inline await. This pins that: same loop, either backend.
     from zarr.core.sync import _get_loop
 
     from insitubatch import obstore_store, open_geometries

@@ -62,10 +62,12 @@ class SplitManifest:
         return np.asarray(out, dtype=np.int64)
 
     def to_json(self, path: str | Path) -> None:
+        """Write the manifest to ``path``, so a later run can use exactly the same split."""
         Path(path).write_text(json.dumps(asdict(self), indent=2))
 
     @classmethod
     def from_json(cls, path: str | Path) -> SplitManifest:
+        """Read a manifest written by :meth:`to_json`."""
         return cls(**json.loads(Path(path).read_text()))
 
 

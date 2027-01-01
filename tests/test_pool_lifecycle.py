@@ -1,11 +1,9 @@
 """Slot lifecycle: "safe to take away" must be true, not approximately true.
 
-Regression tests for #33/#34/#35 -- three ways the pool's eviction predicate used to
-lie. They are grouped in one file because they shared a root cause: "may this slot be
-taken away" was spread across five loosely-coupled fields (``remaining``, ``ready``,
-``claimed``, ``error``, ``_pinned``), and each issue was a different field lying.
+Regression tests for #33/#34/#35 -- three ways an eviction predicate can lie when "may this
+slot be taken away" is spread across several loosely-coupled fields.
 
-The predicate now lives in one place -- ``ChunkPool._evictable`` over one ``SlotState``
+The predicate lives in one place -- ``ChunkPool._evictable`` over one ``SlotState``
 plus two counters -- so these tests ask *it* rather than re-implementing it, and a
 future change that reintroduces a second lever fails here.
 
@@ -150,10 +148,9 @@ def test_failed_slot_is_not_evictable_while_tiles_are_outstanding(write_zarr) ->
 def test_one_owners_teardown_leaves_another_owners_pins_intact(write_zarr) -> None:
     """Releasing one iteration's references must not touch another's.
 
-    The old ``unpin_all()`` cleared the whole map, so with two producers over one pool
-    -- a supported configuration (``buffers.py:238-247``) -- one iteration's epoch
-    boundary stripped the other's pins and its in-use chunks became eviction
-    candidates mid-gather.
+    Pins are owner-scoped. Two producers over one pool is a supported configuration, and if
+    one iteration's epoch boundary stripped the other's pins, its in-use chunks would become
+    eviction candidates mid-gather.
 
     Stated at the pool rather than end to end on purpose. The end-to-end version is a
     race: a live iteration's producer keeps draining in the background and releases
@@ -240,8 +237,7 @@ def test_concurrent_iterations_each_deliver_correct_data(write_zarr, run_by) -> 
         batch_size=8,
         block_chunks=2,
         # Sized for BOTH iterations: two owners each need their working set resident at
-        # once. The old global unpin hid this by spuriously freeing the other's pins, so
-        # a budget that "worked" before was relying on the bug. Measured: two concurrent
+        # once. Measured: two concurrent
         # iterations over this store deadlock below 32 chunks; one iteration does not.
         cache_budget_bytes=32 * CHUNK_BYTES,
     )

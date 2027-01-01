@@ -94,12 +94,9 @@ def test_scheduler_inflight_saturates_to_budget(tiled_store):
 def test_scheduler_close_leaves_the_borrowed_loop_alive(tiled_store):
     """close() must leave zarr's loop running and usable -- it is not ours to close.
 
-    This test used to assert the opposite. Orchestration now runs on zarr's
-    process-global loop (``zarr.core.sync._get_loop()``), so closing it would leave every
-    other zarr sync call in the process dead. The leak the old contract guarded against
-    -- an unclosed loop re-closed by ``BaseEventLoop.__del__``, raising ``ValueError:
-    Invalid file descriptor: -1`` on the gone self-pipe -- cannot happen to a loop we
-    never created and zarr keeps alive for the process lifetime.
+    Orchestration runs on zarr's process-global loop (``zarr.core.sync._get_loop()``), so
+    closing it would leave every other zarr sync call in the process dead. Zarr created it
+    and keeps it alive for the process lifetime.
     """
     url, _ = tiled_store
     geoms = open_geometries(obstore_store(url), variables=["single_inner"])
