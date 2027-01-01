@@ -8,6 +8,7 @@ assert "store-bound" is testing the fixture. The integration tests below check t
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import logging
 import time
@@ -16,6 +17,7 @@ from typing import get_args
 
 import numpy as np
 import pytest
+from zarr.testing.store import LatencyStore
 
 from insitubatch import (
     Depths,
@@ -129,7 +131,7 @@ def test_a_fed_queue_still_blames_a_consumer_that_is_doing_work():
 def test_rare_starvation_is_noise_not_a_bottleneck():
     stats = _stats(
         depths={"batch_queue_capacity": 2, "batch_queue_samples": 100, "batch_queue_empty": 5},
-        times={"fetch_wait_s": 99.0},
+        times={"fetch_busy_s": 99.0},
     )
     # Even with a huge fetch total, 5% starvation does not justify accusing the store.
     assert bottleneck(stats)[0] == "unknown"
@@ -139,7 +141,7 @@ def test_rare_starvation_is_noise_not_a_bottleneck():
     ("field", "expected"),
     [
         ("admission_parked_s", "residency"),
-        ("fetch_wait_s", "store"),
+        ("fetch_busy_s", "store"),
         ("decode_s", "decode"),
         ("assemble_s", "decode"),
         ("gather_s", "gather"),
@@ -159,8 +161,8 @@ def test_residency_starvation_is_distinguishable_from_slow_storage():
     and want opposite fixes. Only `admission_parked_s` separates them.
     """
     starved = {"batch_queue_capacity": 2, "batch_queue_samples": 100, "batch_queue_empty": 90}
-    storage = _stats(depths=starved, times={"fetch_wait_s": 10.0, "admission_parked_s": 0.1})
-    budget = _stats(depths=starved, times={"fetch_wait_s": 0.1, "admission_parked_s": 10.0})
+    storage = _stats(depths=starved, times={"fetch_busy_s": 10.0, "admission_parked_s": 0.1})
+    budget = _stats(depths=starved, times={"fetch_busy_s": 0.1, "admission_parked_s": 10.0})
     assert bottleneck(storage)[0] == "store"
     assert bottleneck(budget)[0] == "residency"
     assert "cache_budget_bytes" in bottleneck(budget)[1]
@@ -169,7 +171,7 @@ def test_residency_starvation_is_distinguishable_from_slow_storage():
 def test_a_spread_cost_admits_it_rather_than_picking_one():
     """No stage dominant -> "unknown". A confident wrong answer tunes the wrong knob."""
     starved = {"batch_queue_capacity": 2, "batch_queue_samples": 100, "batch_queue_empty": 90}
-    even = dict.fromkeys(("fetch_wait_s", "decode_s", "gather_s"), 1.0)
+    even = dict.fromkeys(("fetch_busy_s", "decode_s", "gather_s"), 1.0)
     stage, why = bottleneck(_stats(depths=starved, times=even))
     assert stage == "unknown"
     assert "spread" in why
@@ -183,7 +185,7 @@ def test_two_near_tied_stages_are_reported_as_a_tie():
     backpressure, so it yields rather than ties.)
     """
     starved = {"batch_queue_capacity": 2, "batch_queue_samples": 100, "batch_queue_empty": 100}
-    stats = _stats(depths=starved, times={"fetch_wait_s": 10.2, "decode_s": 10.0})
+    stats = _stats(depths=starved, times={"fetch_busy_s": 10.2, "decode_s": 10.0})
     stage, why = bottleneck(stats)
     assert stage == "unknown"
     assert "store" in why and "decode" in why
@@ -195,9 +197,43 @@ def test_a_stage_does_not_lose_to_itself():
     starved = {"batch_queue_capacity": 2, "batch_queue_samples": 100, "batch_queue_empty": 90}
     # Split across gather's two timers, each individually below the store's single one.
     stats = _stats(
-        depths=starved, times={"gather_s": 3.0, "batch_transform_s": 3.0, "fetch_wait_s": 4.0}
+        depths=starved, times={"gather_s": 3.0, "batch_transform_s": 3.0, "fetch_busy_s": 4.0}
     )
     assert bottleneck(stats)[0] == "gather"
+
+
+@pytest.mark.parametrize(
+    ("fetch_wait_s", "fetch_busy_s"), [(10.36, 0.4), (7.95, 2.0)], ids=["inflight32", "inflight4"]
+)
+def test_concurrent_waits_do_not_outrank_the_stage_that_used_the_time(fetch_wait_s, fetch_busy_s):
+    """#95: a transform-limited pass blamed the store, or not, depending on ``max_inflight``.
+
+    ``fetch_wait_s`` adds up every read waiting at once, so it grows with concurrency and can
+    exceed the whole pass. Ranking has to use the time the store was actually waited on.
+    """
+    starved = {"batch_queue_capacity": 2, "batch_queue_samples": 100, "batch_queue_empty": 99}
+    times = {"fetch_wait_s": fetch_wait_s, "fetch_busy_s": fetch_busy_s}
+    stats = _stats(depths=starved, times={**times, "gather_s": 0.3, "batch_transform_s": 3.0})
+    assert bottleneck(stats)[0] == "gather"
+
+
+def test_a_slow_store_is_named_through_the_parking_it_causes():
+    """Both are wall time, so a store slow enough to keep the budget full nearly ties with the
+    parking behind it. That is one cause and its symptom, not two stages to fix together."""
+    starved = {"batch_queue_capacity": 2, "batch_queue_samples": 100, "batch_queue_empty": 99}
+    for parked in (9.5, 10.5):  # either side of the store
+        stats = _stats(depths=starved, times={"fetch_busy_s": 10.0, "admission_parked_s": parked})
+        stage, why = bottleneck(stats)
+        assert stage == "store"
+        assert "backpressure" in why
+
+
+def test_parking_does_not_hide_a_tie_between_the_stages_behind_it():
+    starved = {"batch_queue_capacity": 2, "batch_queue_samples": 100, "batch_queue_empty": 99}
+    times = {"admission_parked_s": 10.0, "fetch_busy_s": 5.1, "batch_transform_s": 5.0}
+    stage, why = bottleneck(_stats(depths=starved, times=times))
+    assert stage == "unknown"
+    assert "store" in why and "gather" in why
 
 
 def test_thresholds_are_the_documented_ones():
@@ -229,6 +265,21 @@ def test_decode_depth_tracks_its_peak_not_its_last_value():
     c.decode_exit()
     assert c.decode_inflight == 0
     assert c.decode_queue_peak == 3
+
+
+def test_overlapping_reads_count_once_toward_busy_time():
+    """Busy time is the union of the reads' spans, and the gap between them is not in it."""
+    c = StatsCollector()
+    c.fetch_enter(now=0.0)
+    c.fetch_enter(now=1.0)  # overlaps the first
+    c.fetch_exit(now=3.0)
+    c.fetch_exit(now=4.0)
+    assert c.fetch_busy_s == 4.0  # not 3 + 3
+    c.fetch_enter(now=10.0)  # after a 6 s gap with nothing outstanding
+    assert c.fetch_busy_s == 4.0  # a read counts once it ends
+    c.fetch_exit(now=11.0)
+    assert c.fetch_busy_s == 5.0
+    assert c.times().fetch_busy_s == 5.0
 
 
 def test_collector_takes_no_lock():
@@ -266,6 +317,43 @@ def test_a_pass_reports_itself(write_zarr):
     assert st.depths.batch_queue_samples > 0
     assert st.depths.resident_peak > 0
     assert st.as_dict()["limiting_stage"] == st.limiting_stage
+
+
+def test_busy_time_is_wall_time_however_many_reads_overlap(write_zarr):
+    """Against a store with a known delay: the summed wait passes wall time, busy cannot."""
+    url, _ = write_zarr(n=160, spc=8)
+    store = obstore_store(url)
+    geoms = open_geometries(store)
+    manifest = split_by_chunk(geoms["t2m"], fractions=(1.0, 0.0, 0.0))
+    slow = LatencyStore(store, get_latency=0.05)
+    ds = InSituDataset(slow, manifest, geometries=geoms, batch_size=8, block_chunks=8)
+    list(ds.train)
+    assert ds.last_pass is not None
+    t, wall = ds.last_pass.times, ds.last_pass.wall_s
+    assert ds.last_pass.depths.inflight_peak > 1, "the fixture must overlap reads"
+    assert 0.05 <= t.fetch_busy_s <= wall
+    assert t.fetch_wait_s > 2 * t.fetch_busy_s
+
+
+def test_a_failed_read_still_ends_its_busy_time(write_zarr):
+    """A read that raises is over too; left open, every later read would look like one span."""
+    url, _ = write_zarr(n=80, spc=8)
+    store = obstore_store(url)
+    geoms = open_geometries(store)
+    manifest = split_by_chunk(geoms["t2m"], fractions=(1.0, 0.0, 0.0))
+
+    class Broken(LatencyStore):
+        async def get(self, key, prototype, byte_range=None):
+            if "/c/" not in key:  # metadata still opens; only the chunks are gone
+                return await super().get(key, prototype, byte_range)
+            await asyncio.sleep(0.01)
+            raise OSError("gone")
+
+    ds = InSituDataset(Broken(store), manifest, geometries=geoms, batch_size=8, block_chunks=4)
+    with pytest.raises(Exception, match="gone"):
+        list(ds.train)
+    assert ds.last_pass is not None
+    assert ds.last_pass.times.fetch_busy_s >= 0.01
 
 
 def test_each_pass_gets_its_own_report(write_zarr):
@@ -362,7 +450,7 @@ def test_residency_loses_a_near_tie_because_parking_is_backpressure():
 
 def test_residency_still_wins_outright_when_nothing_downstream_explains_it():
     starved = {"batch_queue_capacity": 2, "batch_queue_samples": 100, "batch_queue_empty": 100}
-    stats = _stats(depths=starved, times={"admission_parked_s": 10.0, "fetch_wait_s": 0.5})
+    stats = _stats(depths=starved, times={"admission_parked_s": 10.0, "fetch_busy_s": 0.5})
     assert bottleneck(stats)[0] == "residency"
 
 
@@ -499,7 +587,7 @@ def test_an_idle_consumer_is_reported_not_diagnosed_away():
     means: this is a throughput measurement, not a starved pipeline.
     """
     starved = {"batch_queue_capacity": 2, "batch_queue_samples": 100, "batch_queue_empty": 100}
-    stats = _stats(wall_s=10.0, depths=starved, times={"fetch_wait_s": 9.0, "consumer_s": 0.0})
+    stats = _stats(wall_s=10.0, depths=starved, times={"fetch_busy_s": 9.0, "consumer_s": 0.0})
     assert stats.consumer_idle
     stage, why = bottleneck(stats)
     assert stage == "store"
@@ -526,7 +614,7 @@ def test_a_saturated_inflight_budget_says_the_store_may_be_the_floor():
         "inflight_peak": 16,
         "max_inflight": 16,
     }
-    stats = _stats(wall_s=10.0, depths=starved, times={"fetch_wait_s": 9.0, "consumer_s": 6.0})
+    stats = _stats(wall_s=10.0, depths=starved, times={"fetch_busy_s": 9.0, "consumer_s": 6.0})
     stage, why = bottleneck(stats)
     assert stage == "store"
     assert "the store or the network is the floor" in why

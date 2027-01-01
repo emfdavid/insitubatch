@@ -31,10 +31,11 @@ with the stage actually causing the pressure (where :func:`bottleneck` names tha
 and the provably-terminal stall the pool raises ``residency budget exhausted`` on. The value
 of ``admission_parked_s`` is mostly in telling those two apart, which nothing else can.
 
-**Wait totals are summed across concurrent tasks and will exceed wall time.** Many tiles
-are in flight at once, so `fetch_wait_s` is task-seconds, not a share of the pass. Divide
-by :attr:`Depths.inflight_peak` for an order-of-magnitude per-tile feel, and read the
-ratios between stages rather than any absolute against the clock.
+**The store has two timers, and only one of them ranks.** Many tiles are in flight at once,
+so `fetch_wait_s`, summed over them, is task-seconds: it grows with `max_inflight` and can
+exceed the whole pass. Divide it by the number of reads for a per-read latency. What competes
+with the other stages is `fetch_busy_s`, the wall time with at least one read outstanding.
+Ranking the sum instead blamed the store for passes a `batch_transform` was limiting (#95).
 """
 
 from __future__ import annotations
@@ -84,6 +85,7 @@ class StageTimes:
     """Cumulative seconds by stage. See the module docstring for the units rule."""
 
     fetch_wait_s: float = 0.0  # perf_counter, summed over tasks: awaiting the store
+    fetch_busy_s: float = 0.0  # perf_counter: wall time with at least one read outstanding
     admission_parked_s: float = 0.0  # perf_counter: awaiting residency budget
     decode_s: float = 0.0  # thread_time on the decode pool: codec work
     assemble_s: float = 0.0  # thread_time: tile assembly + chunk_transform
@@ -95,10 +97,11 @@ class StageTimes:
     def producer_s(self) -> float:
         """Accounted producer-side cost, the denominator for a stage's share.
 
-        Excludes ``consumer_s``, which is the caller's own work and not a stage we can tune.
+        Excludes ``consumer_s``, which is the caller's own work and not a stage we can tune,
+        and counts the store by ``fetch_busy_s``: the summed wait is not comparable.
         """
         return (
-            self.fetch_wait_s
+            self.fetch_busy_s
             + self.admission_parked_s
             + self.decode_s
             + self.assemble_s
@@ -231,54 +234,46 @@ def _dominant(t: StageTimes, saturated: bool) -> tuple[Stage, str]:
     total = t.producer_s
     if total <= 0:
         return "unknown", "no stage time was accounted."
-    # Aggregate by stage first: decode and gather each have two timers, and ranking the
-    # timers rather than the stages would let a stage lose to itself.
-    by_stage: dict[str, float] = {}
-    for secs, name in (
-        (t.admission_parked_s, "residency"),
-        (t.fetch_wait_s, "store"),
-        (t.decode_s, "decode"),
-        (t.assemble_s, "decode"),
-        (t.gather_s, "gather"),
-        (t.batch_transform_s, "gather"),
-    ):
-        by_stage[name] = by_stage.get(name, 0.0) + secs
-    ranked = sorted(by_stage.items(), key=lambda kv: kv[1], reverse=True)
-    top, top_s = ranked[0]
-    runner, runner_s = ranked[1] if len(ranked) > 1 else ("", 0.0)
-    if top_s / total < DOMINANT:
+    # Residency is settled first, because parking is backpressure: whatever is slow downstream
+    # pins chunks until the budget fills, so its total tracks that stage and can beat it by any
+    # margin. Measured on real passes -- max_inflight=1 gave residency 49% / store 45%, a heavy
+    # batch_transform 49% / gather 45% under the GIL and wider free-threaded. Raising the budget
+    # would have fixed none of them. So it is named only when no other stage is big enough to
+    # explain it, and otherwise left out of the ranking rather than allowed to tie with its cause.
+    work = {
+        "store": t.fetch_busy_s,
+        # Two timers each: ranking timers rather than stages would let a stage lose to itself.
+        "decode": t.decode_s + t.assemble_s,
+        "gather": t.gather_s + t.batch_transform_s,
+    }
+    ranked = sorted(work.items(), key=lambda kv: kv[1], reverse=True)
+    (top, top_s), (runner, runner_s) = ranked[:2]
+    parked = t.admission_parked_s / total
+    if top_s / total < RESIDENCY_YIELD:  # so parking holds over 40%: three stages under 20%
+        return "residency", advice_for("residency")
+    worked = total - t.admission_parked_s
+    if top_s / worked < DOMINANT:
         return (
             "unknown",
-            f"the queue ran empty but no stage owned more than {top_s / total:.0%} of "
+            f"the queue ran empty but no stage owned more than {top_s / worked:.0%} of "
             "accounted time: the cost is spread, so there is no single knob to turn.",
         )
-    # Residency yields to any runner-up big enough to explain the pressure, not merely to a
-    # near-tie: parking is backpressure, so its share tracks whatever is slow downstream and
-    # can beat that stage by any margin. Measured on real passes -- max_inflight=1 gave
-    # residency 49% / store 45%, a heavy batch_transform gave 49% / gather 45% under the
-    # GIL and a *wider* residency margin free-threaded, where the producer runs faster and
-    # parks longer. Raising the budget would have fixed none of them.
-    if top == "residency" and runner_s / total >= RESIDENCY_YIELD:
-        return (
-            runner,  # type: ignore[return-value]
-            f"{advice_for(runner)} ({runner_s / total:.0%} of accounted time). Admission "
-            f"also parked on the residency budget ({top_s / total:.0%}), but that is most "
-            "likely backpressure from this stage rather than a budget that is too small: "
-            "chunks stay pinned while a slow stage drains them. Fix this first and check "
-            "whether the parking goes with it.",
-        )
-    if (top_s - runner_s) / total < SEPARATION:
-        # Residency cannot reach here: a near-tie puts the runner-up within SEPARATION of a
-        # stage above DOMINANT, which is well past RESIDENCY_YIELD, so it yielded above.
+    if (top_s - runner_s) / worked < SEPARATION:
         return (
             "unknown",
-            f"{top} ({top_s / total:.0%}) and {runner} ({runner_s / total:.0%}) are within "
+            f"{top} ({top_s / worked:.0%}) and {runner} ({runner_s / worked:.0%}) are within "
             f"{SEPARATION:.0%} of each other: this pass is limited by both, and fixing "
             "either alone moves it to the other. Address them together.",
         )
-    if top == "store" and saturated:
-        return top, advice_for("store_saturated")  # type: ignore[return-value]
-    return top, advice_for(top)  # type: ignore[return-value]
+    advice = advice_for("store_saturated" if top == "store" and saturated else top)
+    if parked >= RESIDENCY_YIELD:
+        advice += (
+            f" Admission also parked on the residency budget ({parked:.0%} of accounted time), "
+            "but that is most likely backpressure from this stage rather than a budget that is "
+            "too small: chunks stay pinned while a slow stage drains them. Fix this first and "
+            "check whether the parking goes with it."
+        )
+    return top, advice  # type: ignore[return-value]
 
 
 def advice_for(stage: str) -> str:
@@ -323,7 +318,8 @@ class StatsCollector:
     ==============================================  ====================================
     field                                           sole writer
     ==============================================  ====================================
-    ``fetch_wait_s``, ``admission_parked_s``        the event loop
+    ``fetch_wait_s``, ``fetch_busy_s``              the event loop
+    ``admission_parked_s``                          the event loop
     ``decode_s``, ``assemble_s``, decode depth      the event loop
     ``gather_s``, ``batch_transform_s``             the producer thread
     batch-queue depth samples                       the consumer thread
@@ -348,6 +344,9 @@ class StatsCollector:
         "decode_inflight",
         "decode_queue_peak",
         "decode_s",
+        "fetch_busy_s",
+        "fetch_inflight",
+        "fetch_since",
         "fetch_wait_s",
         "gather_s",
         "queue_capacity",
@@ -359,6 +358,9 @@ class StatsCollector:
 
     def __init__(self, queue_capacity: int = 0) -> None:
         self.fetch_wait_s = 0.0
+        self.fetch_busy_s = 0.0
+        self.fetch_inflight = 0
+        self.fetch_since = 0.0
         self.admission_parked_s = 0.0
         self.decode_s = 0.0
         self.assemble_s = 0.0
@@ -374,6 +376,18 @@ class StatsCollector:
         self.queue_peak = 0
 
     # -- loop thread -------------------------------------------------------------
+
+    def fetch_enter(self, now: float) -> None:
+        """A read was issued to the store. Loop thread only."""
+        if self.fetch_inflight == 0:
+            self.fetch_since = now
+        self.fetch_inflight += 1
+
+    def fetch_exit(self, now: float) -> None:
+        """A read came back, by any path including failure. Loop thread only."""
+        self.fetch_inflight -= 1
+        if self.fetch_inflight == 0:
+            self.fetch_busy_s += now - self.fetch_since
 
     def decode_enter(self) -> None:
         """A tile was handed to the decode pool. Loop thread only."""
@@ -407,6 +421,7 @@ class StatsCollector:
         """The stage totals. Call after ``join()`` and ``close()``; see the class docstring."""
         return StageTimes(
             fetch_wait_s=self.fetch_wait_s,
+            fetch_busy_s=self.fetch_busy_s,
             admission_parked_s=self.admission_parked_s,
             decode_s=self.decode_s,
             assemble_s=self.assemble_s,
@@ -430,7 +445,8 @@ def format_pass(stats: PassStats) -> str:
         f" | resident {d.resident_peak} chunks, {d.resident_peak_bytes / 2**20:.0f} MiB"
         f" of {budget}"
         f" | consumer {t.consumer_s:.2f}s"
-        f" | wait fetch {t.fetch_wait_s:.2f}s, parked {t.admission_parked_s:.2f}s"
+        f" | wait fetch {t.fetch_wait_s:.2f}s (busy {t.fetch_busy_s:.2f}s),"
+        f" parked {t.admission_parked_s:.2f}s"
         f" | cpu decode {t.decode_s:.2f}s, assemble {t.assemble_s:.2f}s,"
         f" gather {t.gather_s:.2f}s, batch_tf {t.batch_transform_s:.2f}s"
         f" | limited by: {stage} -- {advice}"

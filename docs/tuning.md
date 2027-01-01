@@ -503,8 +503,8 @@ in-region and this is where it stops.
 
 Note `wait fetch` **rises** as the pass gets faster (14.06s at `max_inflight=1`, 15.86s at
 16). That is the summing rule, not a contradiction: 16 tiles now wait concurrently, so the
-total is task-seconds against a 1.1s wall. Read the ratios between stages, never any stage
-against the clock.
+total is task-seconds against a 1.1s wall. That is why the verdict does not use it: the store
+is ranked by `fetch_busy_s`, the wall time with at least one read outstanding.
 
 The rows are in precedence order: a loop body that does essentially nothing is answered
 first, because "the loader kept up, so your training step is the constraint" is only an
@@ -514,7 +514,7 @@ answer where a training step exists.
 |---|---|---|
 | `consumer_s` is a few % of wall | *the dominant producer stage, reported not diagnosed* | your loop has no real training step, so read this as a throughput measurement rather than a starved pipeline |
 | batch queue **fed** (`fed_frac` high) | `consumer` | nothing — the loader kept up and your training step is the constraint. This is the goal |
-| queue empty, `fetch_wait_s` dominant | `store` | raise `max_inflight`; check the store is in-region and on the fast backend |
+| queue empty, `fetch_busy_s` dominant | `store` | raise `max_inflight`; check the store is in-region and on the fast backend |
 | as above, **and `inflight_peak == max_inflight`** | `store` | same, but re-measure: if throughput stops improving the network is the floor, not a knob left unturned |
 | queue empty, `decode_s` / `assemble_s` dominant | `decode` | raise `decode_threads`; check the `chunk_transform` is vectorized numpy that releases the GIL |
 | queue empty, `admission_parked_s` dominant | `residency` | raise `cache_budget_bytes`, or lower `batch_size` / `block_chunks` / concurrent iterations |
@@ -542,8 +542,10 @@ enough of the accounted time. A confident wrong verdict costs more than an admis
     measures GIL wait, not work — that is how the scatter memcpy once read as 51% of the hot
     path when its real share is 7.7–10.1%.
 
-    So `fetch_wait_s` is summed across the tiles in flight and **will exceed wall time**.
-    Read the stages against each other, never against the clock.
+    The store has two timers. `fetch_wait_s` is summed across the tiles in flight, so it grows
+    with `max_inflight` and **will exceed wall time**; divide it by the number of reads for a
+    per-read latency. `fetch_busy_s` is the wall time with at least one read outstanding, and
+    is the one to compare with the other stages.
 
 ## The recipe
 
