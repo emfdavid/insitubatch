@@ -247,8 +247,8 @@ class Thin:                               # reshaping: keep every `step`-th poin
         ny, nx = geom.inner_shape
         return (len(range(0, ny, self.step)), len(range(0, nx, self.step))), geom.dtype
 
-    def __call__(self, chunk):            # .copy(): a bare slice would keep the whole chunk in RAM
-        chunk.data = chunk.data[:, :: self.step, :: self.step].copy()
+    def __call__(self, chunk):
+        chunk.data = chunk.data[:, :: self.step, :: self.step]
         return chunk
 
 def wind_speed(batch):                    # batch.arrays is {name: array}, every variable aligned

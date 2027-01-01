@@ -423,7 +423,7 @@ class _Slot:
     chunk_index: int  # its outer (sample-axis) chunk
     writers: int  # outstanding tile TASKS -> quiescence
     pending: int  # tiles not yet delivered -> completeness
-    nbytes: int  # slot size, charged to the budget (fixed at admit)
+    nbytes: int  # charged to the budget: its peak at admit, what it keeps once READY
     state: SlotState = SlotState.FILLING
     error: BaseException | None = None
     scratch: np.ndarray | None = None  # source-shaped assembly buffer (reshaping path only)
@@ -563,6 +563,7 @@ class ChunkPool:
         backing_dir: str | Path | None = None,
         budget_bytes: int | None = None,
         iteration_bytes: int = 0,
+        split_bytes: int | None = None,
         persist: bool = False,
         readonly_cache: bool = False,
         reset_stale_cache: bool = False,
@@ -715,6 +716,7 @@ class ChunkPool:
         # boundary. 0 disables the check: a pool built without a floor cannot say what a
         # second iteration would cost.
         self._iteration_bytes = iteration_bytes
+        self._split_bytes = split_bytes  # everything any iteration could ask for, if known
         self._bytes = 0
         # OrderedDict in recency order (LRU front -> MRU back). Eviction targets only
         # a *ready, unreferenced* slot: a not-ready slot is an in-flight fetch, and a
@@ -971,14 +973,17 @@ class ChunkPool:
         """
         if iterations < 2 or not self._iteration_bytes or self._budget is None:
             return
-        if iterations * self._iteration_bytes <= self._budget:
+        need = iterations * self._iteration_bytes
+        if self._split_bytes is not None:
+            need = min(need, self._split_bytes)  # they share chunks: past this, nothing is missing
+        if need <= self._budget:
             return
         raise RuntimeError(
             f"cache_budget_bytes={self._budget} cannot hold {iterations} concurrent "
             f"iterations: each needs {self._iteration_bytes} bytes co-resident, so "
-            f"{iterations} need {iterations * self._iteration_bytes}. The budget is sized "
+            f"{iterations} need {need}. The budget is sized "
             "for one iteration because the engine cannot know how many you intend to run. "
-            f"Pass cache_budget_bytes={iterations * self._iteration_bytes} or more, or "
+            f"Pass cache_budget_bytes={need} or more, or "
             "iterate the splits one after another rather than together (`zip(ds.train, "
             "ds.val)` and two DataLoaders both count as two). Raised here rather than as "
             "starvation mid-epoch: whether an under-sized pool reaches the stall depends on "
@@ -1460,7 +1465,9 @@ class ChunkPool:
         return src.n_inner_chunks(chunk_index), src.tile_shape()
 
     def _charge(self, array: str, chunk_index: int) -> int:
-        """Bytes to charge one slot against the budget: its **peak** residency.
+        """Bytes to charge a slot at admission: its **peak** residency.
+
+        :meth:`_settle` lowers it to what the slot keeps once the transform has run.
 
         For a tiled slot that is just its tiles. An assembling slot is charged the larger
         of the two shapes it takes on, because it holds the **source tiles** for its whole
@@ -1636,9 +1643,9 @@ class ChunkPool:
             whole = self._assemble(array, chunk_index, slot)
             prepped = self._apply_transforms(array, chunk_index, whole)
             with self._cv:
-                slot.tiles = {
-                    (0,) * len(self._out_by_path[array].inner_chunks): self._persist(slot, prepped)
-                }
+                kept = self._persist(slot, prepped)
+                slot.tiles = {(0,) * len(self._out_by_path[array].inner_chunks): kept}
+                self._settle(key, slot, kept.nbytes)
         with self._cv:
             slot.scratch = None  # assembly done -- drop the transient source-shaped buffer
             slot.state = SlotState.READY
@@ -1647,6 +1654,19 @@ class ChunkPool:
             # threads and orders them after the slot's data is durable in its .npy.
             self._record_completed(key, slot)
             self._cv.notify_all()
+
+    def _settle(self, key: tuple[str, int], slot: _Slot, nbytes: int) -> None:  # under the lock
+        """Lower a slot's charge to what it keeps, now that its source tiles are gone.
+
+        Never raises it: the budget was checked against the charge made at admission.
+        """
+        freed = slot.nbytes - nbytes
+        if freed <= 0:
+            return
+        slot.nbytes = nbytes
+        self._bytes -= freed
+        for owner in self._pinned.get(key, {}):
+            self._count(owner).resident_bytes -= freed
 
     def _assemble(self, array: str, chunk_index: int, slot: _Slot) -> np.ndarray:
         """Stitch a slot's stored tiles into one contiguous source-shaped array.
@@ -1667,9 +1687,11 @@ class ChunkPool:
     def _persist(self, slot: _Slot, prepped: np.ndarray) -> np.ndarray:
         """Land the assembled (post-transform) chunk in the slot's backing.
 
-        Heap just holds the array. The mmap tier copies it into the slot's ``.npy`` so the
-        cached chunk stays on NVMe, and returns the memmap -- which then becomes the slot's
-        single tile. The backing is sized from the transform's **declared** output geometry
+        Heap just holds the array, in its declared dtype, and copied only if it is a slice of
+        something larger, which it would otherwise keep alive. The mmap tier copies it into the
+        slot's ``.npy`` so the cached chunk stays on NVMe, and returns the memmap -- which then
+        becomes the slot's single tile. The backing is sized from the transform's **declared**
+        output geometry
         (see :func:`output_geometry`), so a reshaping transform lands here exactly like a
         shape-preserving one -- and so the check below has something to test. Size it from
         ``prepped`` instead and the comparison tests a value against itself.
@@ -1682,8 +1704,6 @@ class ChunkPool:
         geometry says to expect. Raising happens before the file is allocated, so a rejected
         chunk leaves nothing behind.
         """
-        if self._dir is None:
-            return prepped
         out = self._out_by_path[slot.array]
         # A transformed chunk is a one-tile grid, so its file is (1, *slot_shape) -- the
         # same tile-major layout the untransformed path writes, with n_tiles == 1.
@@ -1695,6 +1715,11 @@ class ChunkPool:
                 "what __call__ returns. The cache slot, the byte budget and gather are all "
                 "sized from the declaration, so this would be read back as truncated data."
             )
+        if self._dir is None:
+            prepped = prepped.astype(out.dtype, copy=False)  # held at the dtype it is charged at
+            base = prepped.base
+            sliced = isinstance(base, np.ndarray) and base.nbytes > prepped.nbytes
+            return prepped.copy() if sliced else prepped
         backing = self._alloc(slot.array, slot.chunk_index, (1, *declared), out.dtype)
         slot.backing = backing
         backing = backing[0]
