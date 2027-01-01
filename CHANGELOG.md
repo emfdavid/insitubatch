@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **`limiting_stage` blamed the store for passes a `batch_transform` was limiting. Resolves
+  #95.** It ranked `fetch_wait_s`, which adds up every read waiting at once, against timers that
+  cannot overlap. The store's share therefore grew with `max_inflight`, and the advice was to
+  raise `max_inflight` further. The store is now ranked by a new timer, `fetch_busy_s`: the wall
+  time with at least one read outstanding. `fetch_wait_s` is still reported.
+  `StageTimes.producer_s` counts the store by the new timer too, so it is smaller than before
+  on any pass with concurrent reads. Parking on the residency budget no longer ties with the
+  slow stage that causes it: that stage is named, and the parking is mentioned.
+
 - **Shrinking an example until a split came up empty gave an error that named neither the
   cause nor the knob to turn. Resolves #87.** Tuning an example down is usually the first thing
   a new user does, and three paths still failed the way #71 fixed for `examples/advection`:
