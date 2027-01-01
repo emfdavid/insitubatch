@@ -40,6 +40,7 @@ Ranking the sum instead blamed the store for passes a `batch_transform` was limi
 
 from __future__ import annotations
 
+import time
 from dataclasses import asdict, dataclass, field
 from typing import Literal
 
@@ -308,6 +309,44 @@ def advice_for(stage: str) -> str:
     return advice[stage]
 
 
+class Occupancy:
+    """How long a stage had work in it: ``with occupancy:`` around each task, loop thread only.
+
+    Tasks overlap, so there are two different answers and they are named apart. ``busy_s`` is
+    wall time with at least one task inside; ``summed_s`` adds up every task's own time, and
+    grows with concurrency. Only ``busy_s`` may be ranked against another stage (#95).
+
+    One instance is shared by every overlapping task, so it keeps nothing per task. The body may
+    await: each update runs to completion on the one thread that writes here.
+    """
+
+    __slots__ = ("_last", "busy_s", "depth", "peak", "summed_s")
+
+    def __init__(self) -> None:
+        self.busy_s = 0.0
+        self.summed_s = 0.0
+        self.depth = 0
+        self.peak = 0
+        self._last = 0.0
+
+    def _advance(self) -> None:
+        """Bill the time since the last change to the tasks that were inside for it."""
+        now = time.perf_counter()
+        if self.depth:
+            self.busy_s += now - self._last
+            self.summed_s += self.depth * (now - self._last)
+        self._last = now
+
+    def __enter__(self) -> None:
+        self._advance()
+        self.depth += 1
+        self.peak = max(self.peak, self.depth)
+
+    def __exit__(self, *exc: object) -> None:
+        self._advance()
+        self.depth -= 1
+
+
 class StatsCollector:
     """Mutable accumulator behind :class:`PassStats`. **Lock-free by ownership.**
 
@@ -318,9 +357,9 @@ class StatsCollector:
     ==============================================  ====================================
     field                                           sole writer
     ==============================================  ====================================
-    ``fetch_wait_s``, ``fetch_busy_s``              the event loop
+    ``fetch``, ``decode`` (:class:`Occupancy`)      the event loop
     ``admission_parked_s``                          the event loop
-    ``decode_s``, ``assemble_s``, decode depth      the event loop
+    ``decode_s``, ``assemble_s``                    the event loop
     ``gather_s``, ``batch_transform_s``             the producer thread
     batch-queue depth samples                       the consumer thread
     ==============================================  ====================================
@@ -341,13 +380,9 @@ class StatsCollector:
         "assemble_s",
         "batch_transform_s",
         "consumer_s",
-        "decode_inflight",
-        "decode_queue_peak",
+        "decode",
         "decode_s",
-        "fetch_busy_s",
-        "fetch_inflight",
-        "fetch_since",
-        "fetch_wait_s",
+        "fetch",
         "gather_s",
         "queue_capacity",
         "queue_empty",
@@ -357,47 +392,19 @@ class StatsCollector:
     )
 
     def __init__(self, queue_capacity: int = 0) -> None:
-        self.fetch_wait_s = 0.0
-        self.fetch_busy_s = 0.0
-        self.fetch_inflight = 0
-        self.fetch_since = 0.0
+        self.fetch = Occupancy()  # reads outstanding at the store
+        self.decode = Occupancy()  # tiles handed to the decode pool, queued or running
         self.admission_parked_s = 0.0
         self.decode_s = 0.0
         self.assemble_s = 0.0
         self.gather_s = 0.0
         self.batch_transform_s = 0.0
         self.consumer_s = 0.0
-        self.decode_inflight = 0
-        self.decode_queue_peak = 0
         self.queue_capacity = queue_capacity
         self.queue_samples = 0
         self.queue_empty = 0
         self.queue_full_enough = 0
         self.queue_peak = 0
-
-    # -- loop thread -------------------------------------------------------------
-
-    def fetch_enter(self, now: float) -> None:
-        """A read was issued to the store. Loop thread only."""
-        if self.fetch_inflight == 0:
-            self.fetch_since = now
-        self.fetch_inflight += 1
-
-    def fetch_exit(self, now: float) -> None:
-        """A read came back, by any path including failure. Loop thread only."""
-        self.fetch_inflight -= 1
-        if self.fetch_inflight == 0:
-            self.fetch_busy_s += now - self.fetch_since
-
-    def decode_enter(self) -> None:
-        """A tile was handed to the decode pool. Loop thread only."""
-        self.decode_inflight += 1
-        if self.decode_inflight > self.decode_queue_peak:
-            self.decode_queue_peak = self.decode_inflight
-
-    def decode_exit(self) -> None:
-        """A tile left the decode pool, by any path including failure. Loop thread only."""
-        self.decode_inflight -= 1
 
     # -- consumer thread ---------------------------------------------------------
 
@@ -420,8 +427,8 @@ class StatsCollector:
     def times(self) -> StageTimes:
         """The stage totals. Call after ``join()`` and ``close()``; see the class docstring."""
         return StageTimes(
-            fetch_wait_s=self.fetch_wait_s,
-            fetch_busy_s=self.fetch_busy_s,
+            fetch_wait_s=self.fetch.summed_s,
+            fetch_busy_s=self.fetch.busy_s,
             admission_parked_s=self.admission_parked_s,
             decode_s=self.decode_s,
             assemble_s=self.assemble_s,

@@ -651,7 +651,7 @@ class InSituDataset:
                         batch_queue_full_enough=stats.queue_full_enough,
                         inflight_peak=sched.inflight_peak,
                         max_inflight=self.scheduler_config.max_inflight,
-                        decode_queue_peak=stats.decode_queue_peak,
+                        decode_queue_peak=stats.decode.peak,
                         decode_threads=sched.decode_threads,
                         resident_peak=mine.max_resident,
                         resident_peak_bytes=mine.max_resident_bytes,

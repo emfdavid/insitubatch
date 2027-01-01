@@ -6,7 +6,8 @@
   #95.** It ranked `fetch_wait_s`, which adds up every read waiting at once, against timers that
   cannot overlap. The store's share therefore grew with `max_inflight`, and the advice was to
   raise `max_inflight` further. The store is now ranked by a new timer, `fetch_busy_s`: the wall
-  time with at least one read outstanding. `fetch_wait_s` is still reported.
+  time with at least one read outstanding. `fetch_wait_s` is still reported, and now includes
+  the time spent on reads that failed.
   `StageTimes.producer_s` counts the store by the new timer too, so it is smaller than before
   on any pass with concurrent reads. Parking on the residency budget no longer ties with the
   slow stage that causes it: that stage is named, and the parking is mentioned.
