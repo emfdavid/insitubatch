@@ -2,14 +2,27 @@
 
 ## Unreleased
 
+- **`limiting_stage` named the wrong stage for four more kinds of pass. First half of #108.** A
+  `batch_transform` that waits (I/O, or threads of its own) was not timed at all, so the store
+  was blamed. A `chunk_transform` that waits was missed the same way. Decode time was summed
+  over the decode threads, so decode could be blamed for a slow `batch_transform` or a slow
+  store. The verdict now starts from the producer thread, which does one thing at a time:
+  either it was assembling batches, or it was waiting for chunks and the store and decode pool
+  share that wait.
+  - New `StageTimes` fields, all wall time: `chunk_wait_s`, `gather_busy_s`,
+    `batch_transform_busy_s`, `decode_busy_s`. The existing timers keep their meaning.
+    `producer_s` is now the producer thread's wall time.
+  - A wait that no timed stage explains gives `unknown`, as does a batch stage whose time may
+    be a `chunk_transform` holding the GIL.
+  - `bench/verdict_truth.py` checks verdicts against real passes by halving each stage's cost
+    and seeing which one helps. It runs weekly; pull requests replay recorded passes instead.
+
 - **`limiting_stage` blamed the store for passes a `batch_transform` was limiting. Resolves
   #95.** It ranked `fetch_wait_s`, which adds up every read waiting at once, against timers that
   cannot overlap. The store's share therefore grew with `max_inflight`, and the advice was to
   raise `max_inflight` further. The store is now ranked by a new timer, `fetch_busy_s`: the wall
   time with at least one read outstanding. `fetch_wait_s` is still reported, and now includes
-  the time spent on reads that failed.
-  `StageTimes.producer_s` counts the store by the new timer too, so it is smaller than before
-  on any pass with concurrent reads. Parking on the residency budget no longer ties with the
+  the time spent on reads that failed. Parking on the residency budget no longer ties with the
   slow stage that causes it: that stage is named, and the parking is mentioned.
 
 - **Shrinking an example until a split came up empty gave an error that named neither the

@@ -560,14 +560,16 @@ class InSituDataset:
                     # correct regardless): a block's batches draw across its whole
                     # read-union, so it must be assembled -- and claimed by the driver, see
                     # ChunkPool.wait_ready -- before gathering. Each wait is cheap once ready.
-                    while ready < len(blocks) and blocks[ready].start < stop_row:
-                        for path, cid in block_keys[ready]:
-                            sched.pool.wait_ready(path, cid, owner)
-                        ready += 1
+                    with stats.chunk_wait:
+                        while ready < len(blocks) and blocks[ready].start < stop_row:
+                            for path, cid in block_keys[ready]:
+                                sched.pool.wait_ready(path, cid, owner)
+                            ready += 1
+                    # Both clocks: wall time is what the stage cost the pass, CPU what it
+                    # computed. The gap is time it waited, for its own I/O or for the GIL.
                     g0 = time.thread_time()
-                    batch = sched.pool.gather(rows[start:stop_row], self.variables, spc)
-                    # thread_time, not perf_counter: gather is work this thread does, and a
-                    # wall clock here would bill it for whatever else held the GIL.
+                    with stats.gather:
+                        batch = sched.pool.gather(rows[start:stop_row], self.variables, spc)
                     stats.gather_s += time.thread_time() - g0
                     # Release the driver's reference on chunks whose *last* use is a block now
                     # fully behind the frontier -- a batch has consumed its last row, so it is
@@ -584,8 +586,9 @@ class InSituDataset:
                         sched.unpin_block(release[freed])
                         freed += 1
                     b0 = time.thread_time()
-                    for transform in self.batch_transforms:
-                        batch = transform(batch)
+                    with stats.batch_transform:
+                        for transform in self.batch_transforms:
+                            batch = transform(batch)
                     stats.batch_transform_s += time.thread_time() - b0
                     out_q.put(batch)  # blocks when full -> backpressure
             except Exception as exc:  # noqa: BLE001 - forwarded to the consumer
