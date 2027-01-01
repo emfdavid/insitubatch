@@ -32,7 +32,7 @@ from insitubatch import (
 from insitubatch.runtime import (
     DOMINANT,
     FULL_ENOUGH,
-    RESIDENCY_YIELD,
+    PARKED_ENOUGH,
     SEPARATION,
     STARVED_ENOUGH,
     Occupancy,
@@ -45,8 +45,22 @@ from insitubatch.runtime import (
 def _stats(**kw) -> PassStats:
     """A PassStats with sane defaults, so each test states only what it is about."""
     depths = Depths(**kw.pop("depths", {}))
-    times = StageTimes(**kw.pop("times", {}))
+    times = _times(**kw.pop("times", {}))
     return PassStats(split="train", epoch=0, depths=depths, times=times, **kw)
+
+
+def _times(**kw) -> StageTimes:
+    """Stage times for a pass doing one thing at a time, from the stage costs alone.
+
+    Then wall time equals CPU time, and the producer waited out everything upstream of it. A
+    test about overlap, or about time spent waiting, states the wall-clock fields itself.
+    """
+    kw.setdefault("decode_busy_s", kw.get("decode_s", 0.0) + kw.get("assemble_s", 0.0))
+    kw.setdefault("gather_busy_s", kw.get("gather_s", 0.0))
+    kw.setdefault("batch_transform_busy_s", kw.get("batch_transform_s", 0.0))
+    upstream = ("fetch_busy_s", "decode_busy_s", "admission_parked_s")
+    kw.setdefault("chunk_wait_s", sum(kw.get(f, 0.0) for f in upstream))
+    return StageTimes(**kw)
 
 
 # -- the attribution rule ---------------------------------------------------------
@@ -222,8 +236,9 @@ def test_a_slow_store_is_named_through_the_parking_it_causes():
     """Both are wall time, so a store slow enough to keep the budget full nearly ties with the
     parking behind it. That is one cause and its symptom, not two stages to fix together."""
     starved = {"batch_queue_capacity": 2, "batch_queue_samples": 100, "batch_queue_empty": 99}
+    busy = {"chunk_wait_s": 10.0, "fetch_busy_s": 10.0}  # parked meanwhile, not as well
     for parked in (9.5, 10.5):  # either side of the store
-        stats = _stats(depths=starved, times={"fetch_busy_s": 10.0, "admission_parked_s": parked})
+        stats = _stats(depths=starved, times={**busy, "admission_parked_s": parked})
         stage, why = bottleneck(stats)
         assert stage == "store"
         assert "backpressure" in why
@@ -232,6 +247,7 @@ def test_a_slow_store_is_named_through_the_parking_it_causes():
 def test_parking_does_not_hide_a_tie_between_the_stages_behind_it():
     starved = {"batch_queue_capacity": 2, "batch_queue_samples": 100, "batch_queue_empty": 99}
     times = {"admission_parked_s": 10.0, "fetch_busy_s": 5.1, "batch_transform_s": 5.0}
+    times["chunk_wait_s"] = 5.1  # the parking is behind those two, so nothing waited on it
     stage, why = bottleneck(_stats(depths=starved, times=times))
     assert stage == "unknown"
     assert "store" in why and "gather" in why
@@ -240,7 +256,7 @@ def test_parking_does_not_hide_a_tie_between_the_stages_behind_it():
 def test_thresholds_are_the_documented_ones():
     # Guards the constants against a silent retune: they are load-bearing for every verdict.
     assert (FULL_ENOUGH, STARVED_ENOUGH, DOMINANT, SEPARATION) == (0.5, 0.2, 0.4, 0.1)
-    assert RESIDENCY_YIELD == 0.2
+    assert PARKED_ENOUGH == 0.2
 
 
 # -- the collector ----------------------------------------------------------------
@@ -449,7 +465,10 @@ def test_residency_loses_a_near_tie_because_parking_is_backpressure():
     slow stage drains them, so the budget fills as a *consequence*.
     """
     starved = {"batch_queue_capacity": 2, "batch_queue_samples": 100, "batch_queue_empty": 100}
-    stats = _stats(depths=starved, times={"admission_parked_s": 0.58, "batch_transform_s": 0.52})
+    stats = _stats(
+        depths=starved,
+        times={"chunk_wait_s": 0.0, "admission_parked_s": 0.58, "batch_transform_s": 0.52},
+    )
     stage, why = bottleneck(stats)
     assert stage == "gather"
     assert "backpressure" in why
@@ -470,7 +489,10 @@ def test_residency_yields_by_any_margin_not_only_in_a_near_tie():
     explanation", not "is this a photo finish".
     """
     starved = {"batch_queue_capacity": 2, "batch_queue_samples": 100, "batch_queue_empty": 100}
-    stats = _stats(depths=starved, times={"admission_parked_s": 6.0, "batch_transform_s": 2.5})
+    stats = _stats(
+        depths=starved,
+        times={"chunk_wait_s": 0.0, "admission_parked_s": 6.0, "batch_transform_s": 2.5},
+    )
     stage, why = bottleneck(stats)
     assert stage == "gather"  # 71% vs 29%, nowhere near a tie
     assert "backpressure" in why

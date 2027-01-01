@@ -31,11 +31,17 @@ with the stage actually causing the pressure (where :func:`bottleneck` names tha
 and the provably-terminal stall the pool raises ``residency budget exhausted`` on. The value
 of ``admission_parked_s`` is mostly in telling those two apart, which nothing else can.
 
-**The store has two timers, and only one of them ranks.** Many tiles are in flight at once,
-so `fetch_wait_s`, summed over them, is task-seconds: it grows with `max_inflight` and can
-exceed the whole pass. Divide it by the number of reads for a per-read latency. What competes
-with the other stages is `fetch_busy_s`, the wall time with at least one read outstanding.
-Ranking the sum instead blamed the store for passes a `batch_transform` was limiting (#95).
+**Ranking happens on one clock: the producer thread's.** Stages overlap, so their own totals do
+not add up to anything and the largest is not necessarily the limit. The producer is different:
+it does one thing at a time, and every batch passes through it. Each second of it is either
+waiting for chunks or assembling a batch, so that split is settled first, and the wait is then
+divided between the store and the decode pool by how long each was occupied (:func:`_shares`).
+
+**A total summed over tasks or threads never ranks.** Many tiles are in flight at once, so
+``fetch_wait_s`` is task-seconds: it grows with ``max_inflight`` and can exceed the whole pass.
+``decode_s`` grows the same way with ``decode_threads``. Ranking those sums blamed the store
+(#95), then the decode pool (#108), for passes a ``batch_transform`` was limiting. Every field of
+:class:`StageTimes` says which kind it is; the ``*_busy_s`` ones are the wall-clock ones.
 """
 
 from __future__ import annotations
@@ -72,43 +78,42 @@ DOMINANT = 0.4
 # would have sent someone to turn a knob that was half the problem at most.
 SEPARATION = 0.1
 
-# Residency needs more than SEPARATION, because parking is backpressure rather than a cause:
-# whatever is slow downstream holds chunks pinned, so the budget fills behind it and the
-# parked total tracks that stage. A budget that is genuinely too small is the case where
-# *nothing else* is slow enough to explain the pressure, so residency is named only when
-# every other stage is below this share. Set to half of DOMINANT: a runner-up at 20%+ of
-# accounted time is a sufficient explanation on its own.
-RESIDENCY_YIELD = 0.2
+# Parking on the residency budget for at least this share of the accounted time is worth a
+# sentence beside the stage that was named, so nobody reads the large total as a second cause.
+PARKED_ENOUGH = 0.2
 
 
 @dataclass(frozen=True)
 class StageTimes:
     """Cumulative seconds by stage. See the module docstring for the units rule."""
 
-    fetch_wait_s: float = 0.0  # perf_counter, summed over tasks: awaiting the store
-    fetch_busy_s: float = 0.0  # perf_counter: wall time with at least one read outstanding
-    admission_parked_s: float = 0.0  # perf_counter: awaiting residency budget
-    decode_s: float = 0.0  # thread_time on the decode pool: codec work
-    assemble_s: float = 0.0  # thread_time: tile assembly + chunk_transform
-    gather_s: float = 0.0  # thread_time in the producer: batch assembly
-    batch_transform_s: float = 0.0  # thread_time in the producer: user batch stage
-    consumer_s: float = 0.0  # perf_counter: what the caller did between batches
+    # Wall time in the producer thread, which does one of these at a time. These rank.
+    chunk_wait_s: float = 0.0  # blocked until the chunks a batch needs are ready
+    gather_busy_s: float = 0.0  # batch assembly
+    batch_transform_busy_s: float = 0.0  # the user batch stage, waiting included
+
+    # Wall time with at least one tile in the stage. These divide up ``chunk_wait_s``.
+    fetch_busy_s: float = 0.0  # a read outstanding at the store
+    decode_busy_s: float = 0.0  # a tile on the decode pool, queued or running
+    admission_parked_s: float = 0.0  # admission blocked on the residency budget
+
+    # CPU seconds (thread_time). The decode pair is summed over the pool's threads.
+    decode_s: float = 0.0  # codec work
+    assemble_s: float = 0.0  # tile assembly + chunk_transform
+    gather_s: float = 0.0  # batch assembly
+    batch_transform_s: float = 0.0  # the user batch stage
+
+    fetch_wait_s: float = 0.0  # wall time awaiting the store, summed over reads
+    consumer_s: float = 0.0  # wall time the caller spent between batches
 
     @property
     def producer_s(self) -> float:
-        """Accounted producer-side cost, the denominator for a stage's share.
+        """The producer thread's accounted wall time, the denominator for a stage's share.
 
         Excludes ``consumer_s``, which is the caller's own work and not a stage we can tune,
-        and counts the store by ``fetch_busy_s``: the summed wait is not comparable.
+        and the time the producer spent blocked on a full batch queue, which is the same thing.
         """
-        return (
-            self.fetch_busy_s
-            + self.admission_parked_s
-            + self.decode_s
-            + self.assemble_s
-            + self.gather_s
-            + self.batch_transform_s
-        )
+        return self.chunk_wait_s + self.gather_busy_s + self.batch_transform_busy_s
 
 
 @dataclass(frozen=True)
@@ -230,51 +235,82 @@ def bottleneck(stats: PassStats) -> tuple[Stage, str]:
     return _dominant(t, saturated)
 
 
+def _shares(t: StageTimes) -> dict[Stage, float]:
+    """Each stage's seconds of the producer's time. They sum to ``producer_s``.
+
+    The wait for chunks belongs to whatever kept them from being ready. The store and the
+    decode pool overlap, so they split it in proportion to how long each was occupied. What
+    neither could have covered goes to ``residency`` if admission was parked, and otherwise to
+    ``unknown``: something we do not time held the pass up.
+    """
+    occupied = t.fetch_busy_s + t.decode_busy_s
+    explained = min(t.chunk_wait_s, occupied)
+    idle = t.chunk_wait_s - explained
+    parked = min(idle, t.admission_parked_s)
+    return {
+        "store": explained * t.fetch_busy_s / occupied if occupied else 0.0,
+        "decode": explained * t.decode_busy_s / occupied if occupied else 0.0,
+        "residency": parked,
+        "gather": t.gather_busy_s + t.batch_transform_busy_s,
+        "unknown": idle - parked,
+    }
+
+
 def _dominant(t: StageTimes, saturated: bool) -> tuple[Stage, str]:
-    """The stage owning the accounted producer time, or ``unknown`` if none clearly does."""
+    """The stage owning the producer's time, or ``unknown`` if none clearly does."""
     total = t.producer_s
     if total <= 0:
         return "unknown", "no stage time was accounted."
-    # Residency is settled first, because parking is backpressure: whatever is slow downstream
-    # pins chunks until the budget fills, so its total tracks that stage and can beat it by any
-    # margin. Measured on real passes -- max_inflight=1 gave residency 49% / store 45%, a heavy
-    # batch_transform 49% / gather 45% under the GIL and wider free-threaded. Raising the budget
-    # would have fixed none of them. So it is named only when no other stage is big enough to
-    # explain it, and otherwise left out of the ranking rather than allowed to tie with its cause.
-    work = {
-        "store": t.fetch_busy_s,
-        # Two timers each: ranking timers rather than stages would let a stage lose to itself.
-        "decode": t.decode_s + t.assemble_s,
-        "gather": t.gather_s + t.batch_transform_s,
-    }
-    ranked = sorted(work.items(), key=lambda kv: kv[1], reverse=True)
+    shares = _shares(t)
+    ranked = sorted(shares.items(), key=lambda kv: kv[1], reverse=True)
     (top, top_s), (runner, runner_s) = ranked[:2]
-    parked = t.admission_parked_s / total
-    if top_s / total < RESIDENCY_YIELD:  # so parking holds over 40%: three stages under 20%
-        return "residency", advice_for("residency")
-    worked = total - t.admission_parked_s
-    if top_s / worked < DOMINANT:
+    if top_s / total < DOMINANT:
         return (
             "unknown",
-            f"the queue ran empty but no stage owned more than {top_s / worked:.0%} of "
+            f"the queue ran empty but no stage owned more than {top_s / total:.0%} of "
             "accounted time: the cost is spread, so there is no single knob to turn.",
         )
-    if (top_s - runner_s) / worked < SEPARATION:
+    if top == "unknown":
         return (
             "unknown",
-            f"{top} ({top_s / worked:.0%}) and {runner} ({runner_s / worked:.0%}) are within "
+            f"the loader waited for chunks with no read or decode outstanding for "
+            f"{top_s / total:.0%} of accounted time, so none of the stages we time explains it.",
+        )
+    if (top_s - runner_s) / total < SEPARATION:
+        other = "time no stage explains" if runner == "unknown" else runner
+        return (
+            "unknown",
+            f"{top} ({top_s / total:.0%}) and {other} ({runner_s / total:.0%}) are within "
             f"{SEPARATION:.0%} of each other: this pass is limited by both, and fixing "
             "either alone moves it to the other. Address them together.",
         )
+    if top == "gather":
+        # Wall time the batch stage did not spend computing is either its own waiting (I/O,
+        # threads it started) or its wait for the GIL while the decode pool's Python ran. Only
+        # the second is the decode pool's doing, and it cannot exceed the CPU that pool burned.
+        # Name gather only if it would still lead with all of that handed back.
+        waited = max(0.0, top_s - t.gather_s - t.batch_transform_s)
+        contested = min(waited, t.decode_s + t.assemble_s)
+        if top_s - contested <= shares["decode"] + contested:
+            return (
+                "unknown",
+                f"batch assembly and batch_transform took {top_s:.1f}s but computed for only "
+                f"{top_s - waited:.1f}s, while the decode pool was busy. Either they wait on "
+                "something of their own, or a chunk_transform holds the GIL and stalls them. "
+                "Time each transform alone to tell which.",
+            )
     advice = advice_for("store_saturated" if top == "store" and saturated else top)
-    if parked >= RESIDENCY_YIELD:
+    parked = t.admission_parked_s / total
+    if top != "residency" and parked >= PARKED_ENOUGH:
+        # Parking is backpressure: whatever is slow downstream pins chunks until the budget
+        # fills, so its total tracks that stage and can exceed it by any margin.
         advice += (
-            f" Admission also parked on the residency budget ({parked:.0%} of accounted time), "
-            "but that is most likely backpressure from this stage rather than a budget that is "
-            "too small: chunks stay pinned while a slow stage drains them. Fix this first and "
-            "check whether the parking goes with it."
+            f" Admission also parked on the residency budget (for {parked:.0%} as long as the "
+            "accounted time), but that is most likely backpressure from this stage rather than "
+            "a budget that is too small: chunks stay pinned while a slow stage drains them. Fix "
+            "this first and check whether the parking goes with it."
         )
-    return top, advice  # type: ignore[return-value]
+    return top, advice
 
 
 def advice_for(stage: str) -> str:
@@ -303,14 +339,15 @@ def advice_for(stage: str) -> str:
         ),
         "gather": (
             "batch assembly dominated. Check the gather run length (see describe()) and "
-            "any batch_transform, which runs per batch on the producer thread."
+            "any batch_transform, which runs per batch on the producer thread: both what it "
+            "computes and what it waits for."
         ),
     }
     return advice[stage]
 
 
 class Occupancy:
-    """How long a stage had work in it: ``with occupancy:`` around each task, loop thread only.
+    """How long a stage had work in it: ``with occupancy:`` around each task, from one thread.
 
     Tasks overlap, so there are two different answers and they are named apart. ``busy_s`` is
     wall time with at least one task inside; ``summed_s`` adds up every task's own time, and
@@ -360,6 +397,8 @@ class StatsCollector:
     ``fetch``, ``decode`` (:class:`Occupancy`)      the event loop
     ``admission_parked_s``                          the event loop
     ``decode_s``, ``assemble_s``                    the event loop
+    ``chunk_wait``, ``gather``,                     the producer thread
+    ``batch_transform`` (:class:`Occupancy`)
     ``gather_s``, ``batch_transform_s``             the producer thread
     batch-queue depth samples                       the consumer thread
     ==============================================  ====================================
@@ -378,11 +417,14 @@ class StatsCollector:
     __slots__ = (
         "admission_parked_s",
         "assemble_s",
+        "batch_transform",
         "batch_transform_s",
+        "chunk_wait",
         "consumer_s",
         "decode",
         "decode_s",
         "fetch",
+        "gather",
         "gather_s",
         "queue_capacity",
         "queue_empty",
@@ -394,6 +436,9 @@ class StatsCollector:
     def __init__(self, queue_capacity: int = 0) -> None:
         self.fetch = Occupancy()  # reads outstanding at the store
         self.decode = Occupancy()  # tiles handed to the decode pool, queued or running
+        self.chunk_wait = Occupancy()  # the producer, blocked until a batch's chunks are ready
+        self.gather = Occupancy()
+        self.batch_transform = Occupancy()
         self.admission_parked_s = 0.0
         self.decode_s = 0.0
         self.assemble_s = 0.0
@@ -427,8 +472,12 @@ class StatsCollector:
     def times(self) -> StageTimes:
         """The stage totals. Call after ``join()`` and ``close()``; see the class docstring."""
         return StageTimes(
-            fetch_wait_s=self.fetch.summed_s,
+            chunk_wait_s=self.chunk_wait.busy_s,
+            gather_busy_s=self.gather.busy_s,
+            batch_transform_busy_s=self.batch_transform.busy_s,
             fetch_busy_s=self.fetch.busy_s,
+            decode_busy_s=self.decode.busy_s,
+            fetch_wait_s=self.fetch.summed_s,
             admission_parked_s=self.admission_parked_s,
             decode_s=self.decode_s,
             assemble_s=self.assemble_s,
@@ -452,8 +501,10 @@ def format_pass(stats: PassStats) -> str:
         f" | resident {d.resident_peak} chunks, {d.resident_peak_bytes / 2**20:.0f} MiB"
         f" of {budget}"
         f" | consumer {t.consumer_s:.2f}s"
-        f" | wait fetch {t.fetch_wait_s:.2f}s (busy {t.fetch_busy_s:.2f}s),"
-        f" parked {t.admission_parked_s:.2f}s"
+        f" | producer wait {t.chunk_wait_s:.2f}s, gather {t.gather_busy_s:.2f}s,"
+        f" batch_tf {t.batch_transform_busy_s:.2f}s"
+        f" | busy fetch {t.fetch_busy_s:.2f}s (summed {t.fetch_wait_s:.2f}s),"
+        f" decode {t.decode_busy_s:.2f}s, parked {t.admission_parked_s:.2f}s"
         f" | cpu decode {t.decode_s:.2f}s, assemble {t.assemble_s:.2f}s,"
         f" gather {t.gather_s:.2f}s, batch_tf {t.batch_transform_s:.2f}s"
         f" | limited by: {stage} -- {advice}"

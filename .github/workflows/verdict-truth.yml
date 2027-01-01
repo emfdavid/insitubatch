@@ -1,0 +1,51 @@
+name: verdict-truth
+
+# Does `limiting_stage` name the real limit? `bench/verdict_truth.py` runs real passes and halves
+# each stage's cost to find out. That compares timings, so it is not part of ci.yml, where a busy
+# runner could fail somebody's pull request; PRs replay recorded passes instead
+# (`tests/test_verdicts.py`). To check a branch that touches the timers, run this by hand on it.
+# A failed run opens an issue, or comments on the one already open.
+on:
+  schedule:
+    - cron: "47 6 * * 1"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  truth:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@v8.2.0
+      - run: uv sync --python 3.12
+      - run: uv run python -m bench.verdict_truth
+
+  report:
+    needs: truth
+    # As in latest-deps.yml: a timeout can count as cancelled, which `failure()` would miss.
+    if: ${{ !cancelled() && needs.truth.result != 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: open or update the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TITLE: "verdict-truth: limiting_stage named the wrong stage in the weekly run"
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          body=$(printf '%s\n\n%s\n' \
+            "[This run]($RUN_URL) failed. Its log lists each case, the stage named, and what halving each stage saved." \
+            "A case that failed did so twice. If most were inconclusive instead, the runner was too noisy to tell. Close this once a run passes.")
+          number=$(gh issue list --state open --limit 500 --json number,title \
+            --jq 'map(select(.title == env.TITLE)) | .[0].number // empty')
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body "$body"
+          else
+            gh issue create --title "$TITLE" --body "$body"
+          fi
