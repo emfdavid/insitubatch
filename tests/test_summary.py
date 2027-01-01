@@ -320,6 +320,13 @@ def test_in_flight_memory_fills_the_largest_chunks_first(tmp_path):
     assert ds.describe()["memory"]["inflight_bytes"] == 4 * big + 2 * small
 
 
+def test_the_batch_queue_row_says_it_cannot_see_batch_transforms(write_zarr):
+    ds, _ = _dataset(write_zarr, n=64, spc=4, batch_size=4)
+    assert "before batch_transforms" not in _render(ds)
+    ds, _ = _dataset(write_zarr, n=64, spc=4, batch_size=4, batch_transforms=[lambda b: b])
+    assert "(prefetch_depth + 1) x batch, before batch_transforms" in _render(ds)
+
+
 def test_concurrent_iterations_multiply_residency_only(write_zarr):
     ds, _ = _dataset(write_zarr, n=64, spc=4, inner=(6, 6), batch_size=4, block_chunks=2)
     one, two = ds.describe()["memory"], ds.describe(iterations=2)["memory"]

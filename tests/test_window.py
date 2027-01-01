@@ -64,17 +64,38 @@ def test_batch_read_indices_and_stack() -> None:
         sample_indices=np.array([5, 6, 7]),
         offsets={"t_m1": -1, "t_0": 0, "t_1": 1},
     )
-    # read_indices = anchor + offset (label provenance); absent label defaults to 0.
+    # read_indices = anchor + offset (label provenance).
     np.testing.assert_array_equal(batch.read_indices("t_0"), [5, 6, 7])
     np.testing.assert_array_equal(batch.read_indices("t_m1"), [4, 5, 6])
     np.testing.assert_array_equal(batch.read_indices("t_1"), [6, 7, 8])
-    np.testing.assert_array_equal(batch.read_indices("missing"), [5, 6, 7])
 
     # stack assembles a multi-step window along a new axis, in the given label order.
     window = batch.stack(["t_m1", "t_0", "t_1"])
     assert window.shape == (3, 3, 2)
     for k, label in enumerate(["t_m1", "t_0", "t_1"]):
         np.testing.assert_array_equal(window[:, k], arrays[label])
+
+
+def test_read_indices_does_not_invent_a_source_for_a_derived_variable() -> None:
+    """A batch_transform's output may come from several samples, so there is none to report."""
+    batch = Batch(
+        arrays={"x": np.zeros(3), "y": np.ones(3)},
+        sample_indices=np.array([5, 6, 7]),
+        offsets={"x": 0, "y": 24},
+    )
+    batch.arrays["change"] = batch.arrays["y"] - batch.arrays["x"]
+    assert batch.read_indices("change") is None
+
+    # One that does come from a single sample can say which.
+    batch.arrays["y_scaled"] = batch.arrays["y"] * 2
+    batch.offsets["y_scaled"] = batch.offsets["y"]
+    np.testing.assert_array_equal(batch.read_indices("y_scaled"), [29, 30, 31])
+
+
+def test_read_indices_rejects_a_name_the_batch_does_not_have() -> None:
+    batch = Batch(arrays={"x": np.zeros(1)}, sample_indices=np.array([5]), offsets={"x": 0})
+    with pytest.raises(KeyError, match="y.*'x'"):
+        batch.read_indices("y")
 
 
 # -- end-to-end windowed sampling through the real dataset ---------------------
