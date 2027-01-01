@@ -85,7 +85,12 @@ PARKED_ENOUGH = 0.2
 
 @dataclass(frozen=True)
 class StageTimes:
-    """Cumulative seconds by stage. See the module docstring for the units rule."""
+    """Cumulative seconds by stage. See the module docstring for the units rule.
+
+    ``tests/data/verdict_replays.json`` holds these as recorded from real passes. Changing what a
+    field measures makes that recording wrong without failing a test, so re-record it:
+    ``python -m bench.verdict_truth --record tests/data/verdict_replays.json``.
+    """
 
     # Wall time in the producer thread, which does one of these at a time. These rank.
     chunk_wait_s: float = 0.0  # blocked until the chunks a batch needs are ready
