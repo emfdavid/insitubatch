@@ -24,6 +24,13 @@
   `--sample-range` is now described and solved as the window it is: it used to report the whole
   array ("use at least 6 samples; you have 236") for a three-plane window.
 
+- **`describe()` repeated the same layout note for every variable, and again for every shifted
+  view of one. Resolves #96.** Variables with the same finding now share one note, so a note's
+  `subject` can name several: `"t2m, u10, target"`. The note about one stored chunk per outer
+  chunk now appears only when the reads in flight come to at least a quarter of the residency
+  budget. Before, it fired on every store with that layout, and its advice is to rewrite the
+  store.
+
 - **Dependency refresh: tested on zarr 3.5, numpy 2.5, torch 2.16, JAX 0.12 and TensorFlow
   2.22.** Two extras gain an upper bound because an unbounded install is broken today:
   - `tf` caps `numpy<2.6`. TensorFlow through 2.22.1 fails to import on numpy 2.6 and declares

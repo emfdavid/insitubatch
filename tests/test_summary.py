@@ -169,6 +169,63 @@ def test_a_dividing_grid_is_not_called_ragged(tmp_path):
     assert "single-inner-fat-chunk" not in _codes(report)
 
 
+def test_variables_and_views_sharing_a_finding_get_one_note(write_zarr):
+    """#96: a layout belongs to the stored array, so a shifted view has no note of its own, and
+    arrays laid out alike share one rather than repeating the paragraph per variable."""
+    url, _ = write_zarr(variables=("t2m", "u10"), n=160, spc=4, inner=(6, 6))
+    store = obstore_store(url)
+    geoms = open_geometries(store, ["t2m", "u10"])
+    ds = InSituDataset(
+        store,
+        split_by_chunk(geoms["t2m"]),
+        geometries={**geoms, "target": geoms["t2m"].shift(4)},
+        batch_size=4,
+        block_chunks=2,
+    )
+    report = ds.describe()
+    assert _codes(report) == ["short-gather-run", "single-inner-fat-chunk"]
+    assert {n["subject"] for n in report["notes"]} == {"t2m, u10, target"}
+    text = _render(ds)
+    assert text.count("contiguous run per gather write") == 1
+    assert "[t2m, u10, target]" in text
+
+
+def test_different_layouts_keep_their_own_notes(tmp_path):
+    """Same code, different numbers: grouping them would print one array's sizes for both."""
+    url = f"file://{tmp_path}/two.zarr"
+    ensure_local_dir(url)
+    group = zarr.open_group(store=obstore_store(url, read_only=False), mode="w")
+    for name, side in (("a", 6), ("b", 8)):
+        group.create_array(name, shape=(64, side, side), chunks=(4, side, side), dtype="f4")
+    store = obstore_store(url)
+    geoms = open_geometries(store, ["a", "b"])
+    ds = InSituDataset(
+        store, split_by_chunk(geoms["a"]), geometries=geoms, batch_size=4, block_chunks=2
+    )
+    runs = [n for n in ds.describe()["notes"] if n["code"] == "short-gather-run"]
+    assert [n["subject"] for n in runs] == ["a", "b"]
+    assert runs[0]["message"] != runs[1]["message"]
+
+
+@pytest.mark.parametrize(("chunks_of_budget", "fires"), [(128, True), (129, False)])
+def test_coupled_concurrency_is_a_finding_only_when_it_is_material(
+    write_zarr, chunks_of_budget, fires
+):
+    """32 reads in flight are a quarter of a 128-chunk budget, and just under of a 129 one."""
+    chunk = 4 * 4 * 4 * 4
+    ds, _ = _dataset(
+        write_zarr,
+        n=64,
+        spc=4,
+        inner=(4, 4),
+        batch_size=4,
+        block_chunks=2,
+        max_inflight=32,
+        cache_budget_bytes=chunks_of_budget * chunk,
+    )
+    assert ("single-inner-fat-chunk" in _codes(ds.describe())) is fires
+
+
 def test_one_stored_chunk_per_outer_chunk_is_reported_at_any_size(write_zarr):
     # Small field: still coupled concurrency and memory, so it is still worth saying.
     ds, _ = _dataset(write_zarr, n=64, spc=4, inner=(4, 4), batch_size=4, block_chunks=2)
