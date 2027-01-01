@@ -646,7 +646,11 @@ def print_summary(report: DatasetReport, file: TextIO | None = None) -> None:
         else f"all {chunks} stored chunks, fewer than max_inflight"
     )
     out.append(f"  in flight   {_bytes(mem['inflight_bytes']):>12}   {held}")
-    out.append(f"  batch queue {_bytes(mem['queue_bytes']):>12}   (prefetch_depth + 1) x batch")
+    # Their output is unknown until they run, and this report runs nothing.
+    sized = ", before batch_transforms" if cfg["batch_transforms"] else ""
+    out.append(
+        f"  batch queue {_bytes(mem['queue_bytes']):>12}   (prefetch_depth + 1) x batch{sized}"
+    )
     if mem["scratch_bytes"]:
         out.append(f"  scratch     {_bytes(mem['scratch_bytes']):>12}   chunk_transform assembly")
     out.append(f"  accounted   {_bytes(mem['accounted_bytes']):>12}   sum of the rows above")

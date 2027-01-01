@@ -354,8 +354,15 @@ def as_torch(
 def as_tf_dataset(view: _SplitView, *, prefetch: int = 2) -> tf.data.Dataset:
     """Wrap a split view (e.g. ``ds.val``) as a ``tf.data.Dataset`` via ``from_generator``.
 
-    ``output_signature`` is inferred from the view's geometries: each variable is
-    ``(None, *inner)`` (None = the variable last-batch size) with the variable's dtype.
+    ``tf.data`` needs the names, shapes and dtypes of a batch up front: each variable is
+    declared ``(None, *inner)`` (None = the variable last-batch size). If the dataset has
+    ``batch_transforms``, they are read off the view's first batch, so this call then waits for
+    that batch's chunks and runs the transforms on it once. A transform that draws random numbers
+    from its own generator has therefore drawn for one batch before the first epoch.
+
+    Every batch must match that first one; one that does not raises. For transforms whose
+    output varies in shape from batch to batch, use :func:`to_tf`, which declares nothing.
+
     Both ``from_generator`` here and :func:`to_tf` copy into the TF runtime -- TF has no
     reliable zero-copy path from insitu's buffers (its experimental DLPack mishandles buffer
     ownership; see :func:`to_tf`). Call :func:`to_tf` on the raw stream when you want plain
@@ -367,12 +374,26 @@ def as_tf_dataset(view: _SplitView, *, prefetch: int = 2) -> tf.data.Dataset:
         raise _missing("TensorFlow", "tf") from exc
 
     signature = {
-        name: tf.TensorSpec(shape=(None, *geom.inner_shape), dtype=geom.dtype)
-        for name, geom in view.geometries.items()
+        name: tf.TensorSpec(shape=(None, *inner), dtype=dtype)
+        for name, (inner, dtype) in view.batch_spec().items()
     }
+
+    def describe(arrays: dict[str, np.ndarray]) -> dict[str, tuple[tuple[int, ...], str]]:
+        return {k: (a.shape[1:], tf.as_dtype(a.dtype).name) for k, a in arrays.items()}
+
+    declared = {k: (tuple(s.shape[1:]), s.dtype.name) for k, s in signature.items()}
 
     def gen() -> Iterator[dict[str, Any]]:
         for batch in view:
+            # tf.data would reject another shape in terms of its generator, and cast another
+            # dtype to the declared one without a word.
+            if (got := describe(batch.arrays)) != declared:
+                raise ValueError(
+                    f"a batch has {got}, but this tf.data.Dataset was declared with {declared}, "
+                    "and tf.data cannot change that. A batch_transform must return the same "
+                    "names, inner shapes and dtypes every time; if it cannot, iterate the view "
+                    "and call to_tf on each batch."
+                )
             yield batch.arrays
 
     tfds = tf.data.Dataset.from_generator(gen, output_signature=signature)

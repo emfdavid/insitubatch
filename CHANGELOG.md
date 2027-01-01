@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **`as_tf_dataset` did not work with a `batch_transform` that changes the batch. Resolves #55.**
+  It declared the batch's shape to TensorFlow without running the transforms. Cropping, or adding
+  or dropping a variable, failed on the first batch. A changed dtype was worse: TensorFlow cast it
+  back to the stored one in silence, which undid `float16` and corrupted large integers. The shape
+  is now read from one real batch, so with `batch_transforms` the `as_tf_dataset` call reads that
+  batch's chunks and runs the transforms on it once. A later batch that does not match raises.
+
+- **Breaking: `Batch.read_indices()` returns `None` for a variable a `batch_transform` added.** It
+  used to assume the variable was read at offset 0, which is wrong for anything derived from a
+  shifted view. A transform can record the offset in `batch.offsets`. A name that is not in the
+  batch now raises `KeyError` instead of getting the same answer.
+
 - **`describe()` gave advice some layouts could not follow. Resolves #108.**
   - The short-gather warning told a scalar or a 10-value vector to use full-width slabs. It now
     appears only when the field is split into several stored chunks. With a `chunk_transform` it

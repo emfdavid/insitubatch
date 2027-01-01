@@ -160,6 +160,11 @@ from insitubatch import as_tf_dataset
 tfds = as_tf_dataset(ds.val)  # a tf.data.Dataset
 ```
 
+`tf.data` needs to know what a batch looks like before the first one. With `batch_transforms`,
+`as_tf_dataset` finds out by producing one, so that call waits for the first chunks. A transform
+whose output changes shape from batch to batch does not fit a `tf.data.Dataset`: iterate the view
+and call `to_tf` on each batch instead.
+
 ## What it will cost — before, and after
 
 `ds.print_summary()` answers from **geometry and configuration alone** — it opens no store,

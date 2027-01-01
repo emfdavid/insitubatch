@@ -447,7 +447,9 @@ class InSituDataset:
             keys.update((geom.path, int(c)) for c in np.unique(read_cid))
         return keys
 
-    def _iterate(self, split: SplitName | None, shuffle: bool) -> Iterator[Batch]:
+    def _iterate(
+        self, split: SplitName | None, shuffle: bool, *, first_only: bool = False
+    ) -> Iterator[Batch]:
         """Drain assembled batches for one split from a background producer (prefetch).
 
         Called by the ``.train`` / ``.val`` / ``.test`` / ``.all`` views, all sharing the
@@ -466,6 +468,10 @@ class InSituDataset:
         """
         spc = self._ref_spc  # the manifest anchor grid, shared by every variable
         order = self._draw_order(split, shuffle)
+        if first_only:
+            # Cut the plan rather than stop early: the producer works ahead of the consumer, so
+            # an abandoned pass has read and transformed some number of batches more.
+            order = order.keep(np.arange(len(order)) < self.batch_size)
         rows = order.rows
         blocks = self._blocks(order, spc)
         ordered_chunks = [int(c) for block in blocks for c in block.chunk_ids]
@@ -791,7 +797,7 @@ class _SplitView:
     ``.val`` / ``.test`` / ``.all``. Iterating it streams that split's batches through the
     dataset's *shared* pool, so a chunk two splits both read (a windowed read spilling
     across a split boundary) is decoded once. Re-iterable: a fresh pass each ``iter()``.
-    ``geometries`` is exposed so the framework adapters can infer tensor shapes.
+    ``batch_spec`` tells a framework adapter what the delivered tensors look like.
     """
 
     def __init__(self, dataset: InSituDataset, split: SplitName | None, shuffle: bool) -> None:
@@ -801,9 +807,24 @@ class _SplitView:
 
     @property
     def geometries(self) -> dict[str, ArrayGeometry]:
-        # Post-transform geometry: the adapters infer *output* tensor shapes/dtypes from
-        # this, which a reshaping chunk_transform (regrid / dtype recast) changes.
+        # What gather produces: after the chunk_transforms, which declare how they reshape, and
+        # before the batch_transforms, which do not. `batch_spec` is the delivered shape.
         return self._dataset._out_geometries
+
+    def batch_spec(self) -> dict[str, tuple[tuple[int, ...], np.dtype]]:
+        """``{label: (inner shape, dtype)}`` of the batches this view delivers.
+
+        Known from geometry alone without ``batch_transforms``. With them, one real batch is
+        produced, because nothing else can say what they return. Exactly one, so a transform
+        drawing from its own seeded generator stays reproducible. Its chunks stay in the pool,
+        and the next pass is served from there.
+        """
+        if self._dataset.batch_transforms:
+            batches = list(self._dataset._iterate(self._split, self._shuffle, first_only=True))
+            if batches:
+                return {k: (a.shape[1:], a.dtype) for k, a in batches[0].arrays.items()}
+        # No batch to look at, or nothing that could have changed it since gather.
+        return {k: (g.inner_shape, g.dtype) for k, g in self.geometries.items()}
 
     def __iter__(self) -> Iterator[Batch]:
         return self._dataset._iterate(self._split, self._shuffle)

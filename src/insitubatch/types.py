@@ -305,7 +305,7 @@ class Batch:
 
     The batch stays a flat ``{label: array}`` dict -- there is no lead/role axis in the
     engine. Use :meth:`stack` to assemble a multi-step window into one array and
-    :meth:`read_indices` for a label's true provenance.
+    :meth:`read_indices` for a label's provenance, where it has one.
     """
 
     arrays: dict[str, np.ndarray]
@@ -330,13 +330,25 @@ class Batch:
         """
         return len(self.sample_indices)
 
-    def read_indices(self, label: str) -> np.ndarray:
+    def read_indices(self, label: str) -> np.ndarray | None:
         """Global sample index each row of ``label`` was read from: ``anchor + offset``.
 
         Provenance for a windowed view (e.g. to confirm a target leads its input by the
-        intended horizon). Defaults the offset to 0 for a label without one recorded.
+        intended horizon). ``None`` for a variable a ``batch_transform`` added: it may combine
+        several samples, so there is no one index to give. A transform whose output does come
+        from a single sample can record that, and then it is reported::
+
+            batch.arrays["scaled"] = batch.arrays["target"] * 2
+            batch.offsets["scaled"] = batch.offsets["target"]
+
+        The offset is the loader's, recorded when it read the label. A transform that puts
+        other samples under the same name, or reorders its rows, has to correct it.
         """
-        return self.sample_indices + self.offsets.get(label, 0)
+        if label not in self.arrays:
+            raise KeyError(f"no variable {label!r} in this batch; it has {sorted(self.arrays)}")
+        if label not in self.offsets:
+            return None
+        return self.sample_indices + self.offsets[label]
 
     def stack(self, labels: Sequence[str], axis: int = 1) -> np.ndarray:
         """Stack several labels into one array along a new ``axis`` (default 1).
