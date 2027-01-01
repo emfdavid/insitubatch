@@ -181,7 +181,7 @@ print(stage, "--", advice)
 |---|---|
 | `consumer` | Nothing. The loader keeps up, and your model sets the pace. |
 | `store` | Raise `max_inflight`. Check that the bucket is in your region. If a few reads are slow, widen `block_chunks`. |
-| `decode` | Check that your `chunk_transforms` are vectorized. Otherwise you need more cores. |
+| `decode` | Check that your `chunk_transforms` are vectorized. If decode threads sat idle, raise `max_inflight`. Otherwise you need more cores. |
 | `gather` | Check the run length in `ds.describe()`, and the cost of any `batch_transforms`. |
 | `residency` | Raise `cache_budget_bytes`, or lower `block_chunks`. |
 

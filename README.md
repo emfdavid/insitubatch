@@ -204,8 +204,8 @@ The **notes** earn the call: here every one of the 32 reads in flight costs a fu
 so `max_inflight` and memory are welded together by the layout, not by the config. The unit
 throughout is the **stored chunk** — what one `store.get` returns, which on a **sharded**
 array is the *shard*, not zarr's inner `chunks`; `ArrayGeometry.chunk_bytes` reports what one
-really costs. The [memory model](https://emfdavid.github.io/insitubatch/tuning/) has the
-arithmetic, including what an allocating `chunk_transform` adds.
+really costs. The [memory model](https://emfdavid.github.io/insitubatch/tuning/#the-memory-model) has the
+arithmetic, including what a `chunk_transform` adds.
 
 `describe()` returns the same report as data; `describe(iterations=N)` sizes the budget for
 `N` passes sharing the pool, since the auto budget covers **one** — so `zip(ds.train,
@@ -232,14 +232,39 @@ and both must be vectorized numpy that releases the GIL (a per-element Python lo
 the decode pool).
 
 ```python
+import numpy as np
 from insitubatch import applies
+
+def kelvin_to_celsius(chunk):
+    chunk.data -= 273.15                  # (samples, *field), one variable; in place is cheapest
+    return chunk
+
+class Thin:                               # reshaping: keep every `step`-th point of a 2-D field
+    def __init__(self, step):
+        self.step = step
+
+    def output_inner(self, geom):         # the new field shape and dtype, without the sample axis
+        ny, nx = geom.inner_shape
+        return (len(range(0, ny, self.step)), len(range(0, nx, self.step))), geom.dtype
+
+    def __call__(self, chunk):            # .copy(): a bare slice would keep the whole chunk in RAM
+        chunk.data = chunk.data[:, :: self.step, :: self.step].copy()
+        return chunk
+
+def wind_speed(batch):                    # batch.arrays is {name: array}, every variable aligned
+    batch.arrays["wind"] = np.hypot(batch.arrays["u10"], batch.arrays["v10"])
+    return batch
 
 ds = InSituDataset(
     store, manifest, geoms,
-    chunk_transforms=[applies(["2m_temperature"], kelvin_to_celsius)],
+    chunk_transforms=[applies(["t2m"], kelvin_to_celsius), Thin(4)],
     batch_transforms=[wind_speed],
 )
 ```
+
+Change the object you are given and return it. A chunk transform sees the **whole chunk along the
+sample axis**: every stored chunk or shard that makes it up, joined, with any padding at the edges
+removed. `chunk.read.array` is the variable's path in the store.
 
 **Scope a chunk transform with `applies(...)`, not with an `if` inside its body.** An in-body
 test is invisible to the engine, which folds a reshaping transform's declared `output_inner`
@@ -247,7 +272,7 @@ into *every* array's geometry; the unaffected arrays are then gathered as trunca
 of themselves and can never revive from cache — **with no exception raised**. A bare
 transform applies to everything, and a name matching no array raises at construction.
 
-A **reshaping** transform (regrid) must declare `output_inner(geom) -> (inner_shape, dtype)`
+A transform that changes the field's shape or the dtype must declare `output_inner`, as `Thin` does,
 so the cache can size its slot; returning a shape that disagrees with it raises. Check
 both against **one chunk of your real store** before training:
 
@@ -276,16 +301,18 @@ ds = InSituDataset(store, manifest, geoms, cache_dir="/mnt/nvme/cache", persist=
 
 Before you point two jobs at one cache:
 
-- **One writer per `cache_dir`.** A second writer fails at once, naming the process that holds the
-  lock. **Never delete the lockfile**: the kernel releases the lock when that process dies, and
+- **One writer, or any number of readers, never both.** Whoever comes second fails at once. A writer
+  keeps the cache until `ds.close()` or exit, **even when it is idle**, so close it before starting
+  readers. **Never delete the lockfile**: the kernel releases the lock when that process dies, and
   deleting the file lets two writers in.
-- **`readonly_cache=True` for readers.** Any number can share a cache. They write nothing, and a
-  missing chunk raises.
+- **`readonly_cache=True` for readers.** They write nothing. A missing chunk raises when the pass
+  reaches it, which can be partway through an epoch, not when the dataset is built.
 - **Editing a chunk transform invalidates only the arrays it applies to.** The error names them, and
   `reset_stale_cache=True` rebuilds just those.
-- **Install `insitubatch[cache]` if a transform holds fitted statistics**, or give `StandardScaler` a
-  new `cache_key` on every fit. Otherwise a re-fitted scaler can silently reuse chunks scaled with the
-  old statistics.
+- **Install `insitubatch[cache]` if a transform reads anything outside its own source**: a global, a
+  value from an enclosing function, or fitted statistics. Without it, changing that value can silently
+  reuse chunks made with the old one. Or set a `cache_key` attribute on the transform and change it
+  yourself (`StandardScaler` takes it as an argument).
 - **Keep it on a local disk.** On a network filesystem or on Windows the lock can't be relied on, and
   the loader warns.
 

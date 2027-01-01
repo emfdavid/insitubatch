@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **Docs fixes from a usability test.** The README shows a complete transform of each kind. Tuning says
+  what a `chunk_transform` adds to memory, and what to lower first when a run does not fit, with a
+  worked example. The README's cache rules say that an idle writer still excludes readers.
+
+- **The `decode` verdict told you to add threads when threads were already idle.** A read holds its
+  `max_inflight` permit until it is decoded, so at `max_inflight=1` one chunk decodes at a time
+  however many threads there are. The advice now names `max_inflight`, or `block_chunks` when too few
+  chunks were in reach, and only suggests more `decode_threads` when all of them had work.
+
+- **The `cache_dir` lock error could blame a process that had already exited.** When readers held the
+  cache, it named the last writer's PID as the live holder. It now says that readers hold it, and a
+  reader refused by an idle writer is told the cache stays locked until `ds.close()`.
+
 - **New docs page: How it works.** It follows one batch from the store to the training step, with
   figures. The docs navigation is now grouped into sections. `python -m bench.tail_latency`
   reproduces the page's measurement of what a few slow reads cost.
