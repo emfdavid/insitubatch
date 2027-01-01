@@ -16,6 +16,8 @@
 .fig .tip { fill: var(--md-default-fg-color--light); }
 .fig .a { fill: #257de0; } .fig .b { fill: #f47230; } .fig .c { fill: #00b894; } .fig .d { fill: #f2a600; }
 .fig text.k { fill: #0b0b0b; font-weight: 700; }
+.fig .good { fill: #0aac2322; stroke: #0aac23; stroke-width: 2.5; }
+.fig .bad { fill: #dc3c3d22; stroke: #dc3c3d; stroke-width: 2.5; }
 .fig .slow { fill: #dc3c3d; }
 [data-md-color-scheme="slate"] .fig .a { fill: #338ced; }
 [data-md-color-scheme="slate"] .fig .b { fill: #e76624; }
