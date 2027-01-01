@@ -186,10 +186,15 @@ def test_a_reader_and_a_writer_do_not_coexist(write_zarr, tmp_path):
     geoms = _warm(url, cache, srcs)
     writer = ChunkPool(geoms, backing_dir=cache, persist=True)
     try:
-        with pytest.raises(RuntimeError, match="being written right now"):
+        # No pass is running: the writer holds the lock until it is closed, and says so.
+        with pytest.raises(RuntimeError, match="open for writing") as exc:
             ChunkPool(geoms, backing_dir=cache, readonly_cache=True)
     finally:
         writer.close()
+    msg = str(exc.value)
+    assert f"PID {os.getpid()}" in msg and "this same process" in msg
+    assert "ds.close()" in msg
+    assert "being written right now" not in msg
 
 
 def test_many_readers_coexist(write_zarr, tmp_path):
@@ -203,7 +208,7 @@ def test_many_readers_coexist(write_zarr, tmp_path):
         for reader in readers:
             assert reader.pin_if_ready("t2m", 0, reader.new_owner()), "a warm entry must revive"
         # ...and a writer is still excluded while any of them is open.
-        with pytest.raises(RuntimeError, match="already open for writing"):
+        with pytest.raises(RuntimeError, match="open for reading"):
             ChunkPool(geoms, backing_dir=cache, persist=True)
     finally:
         for reader in readers:
@@ -466,8 +471,13 @@ def test_a_writer_cannot_start_while_another_process_is_reading(write_zarr, tmp_
     )
     try:
         assert reader.stdout.readline().strip() == "reading"
-        with pytest.raises(RuntimeError, match="already open for writing"):
+        with pytest.raises(RuntimeError, match="open for reading") as exc:
             ChunkPool(geoms, backing_dir=cache, persist=True)
+        # The lockfile records writers only, so its PID is whoever warmed the cache -- here
+        # this process, which has closed it. Naming that as the holder sends the user after
+        # the wrong process.
+        assert "PID" not in str(exc.value)
+        assert "fuser" in str(exc.value)
         # A second reader is still fine -- readers do not exclude each other.
         ChunkPool(geoms, backing_dir=cache, readonly_cache=True).close()
     finally:

@@ -234,3 +234,34 @@ def test_recorded_suite_cases_are_clear_on_the_machine_that_recorded_them():
     for case in CASES:
         ranked = sorted(ROWS[case.name]["savings"].values(), reverse=True)
         assert ranked[0] >= CLEAR_SAVING and ranked[0] - ranked[1] >= CLEAR_LEAD, case.name
+
+
+# -- a decode verdict names the limit on decode, not always the threads -------------
+
+
+def _decode_advice(**depths: int) -> str:
+    times = StageTimes(chunk_wait_s=10.0, decode_busy_s=10.0, fetch_busy_s=0.5)
+    stats = PassStats("train", 0, times=times, depths=replace(_STARVED, **depths))
+    stage, why = bottleneck(stats)
+    assert stage == "decode"
+    return why
+
+
+def test_decode_held_back_by_read_permits_advises_max_inflight():
+    """One read at a time feeds one decode at a time, so more threads would only idle."""
+    why = _decode_advice(inflight_peak=1, max_inflight=1, decode_queue_peak=1, decode_threads=12)
+    assert "Raise max_inflight" in why
+    assert "1 of 12 decode threads" in why
+    assert "Raise decode_threads" not in why
+
+
+def test_decode_threads_idle_for_lack_of_chunks_does_not_advise_more_threads():
+    """Permits to spare and threads to spare: the plan offers no more chunks to work on."""
+    why = _decode_advice(inflight_peak=4, max_inflight=32, decode_queue_peak=4, decode_threads=12)
+    assert "Raise block_chunks" in why
+    assert "Raise max_inflight" not in why and "Raise decode_threads" not in why
+
+
+def test_decode_with_every_thread_busy_advises_more_threads_and_says_where():
+    why = _decode_advice(inflight_peak=32, max_inflight=32, decode_queue_peak=12, decode_threads=12)
+    assert "ds.scheduler_config.decode_threads" in why

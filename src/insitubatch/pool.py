@@ -132,17 +132,28 @@ _NETWORK_FILESYSTEMS = frozenset(
 
 
 def _read_holder(fd: int) -> str:
-    """The lockfile's self-reported holder, rendered for an error message.
+    """The lockfile's record of the last writer, rendered for an error message.
 
-    A **hint**: the ``flock`` is authoritative and this record can lie -- it names the last
-    process to take the lock for writing, while the lock may currently be held by readers.
+    Only worth showing when a writer holds the lock. Readers leave no record, so under a
+    reader this names a writer that has already let go.
     Never let a parse failure mask the contention error we are on our way to raising.
     """
     try:
         rec = json.loads(os.pread(fd, 4096, 0).decode() or "{}")
-        return f"PID {rec['pid']} on host {rec['host']}, since {rec['since']}"
+        mine = rec["pid"] == os.getpid() and rec["host"] == socket.gethostname()
+        who = ", this same process" if mine else ""
+        return f"PID {rec['pid']} on host {rec['host']}{who}, since {rec['since']}"
     except Exception:  # noqa: BLE001 - any unreadable record degrades to "unknown"
         return "holder unknown -- the lockfile carries no readable record"
+
+
+def _can_share(fd: int) -> bool:
+    """Would a reader get this lock? Takes it if so; closing ``fd`` gives it back."""
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except OSError:
+        return False
+    return True
 
 
 def _filesystem_type(path: str | Path) -> str | None:
@@ -793,14 +804,16 @@ class ChunkPool:
         try:
             fcntl.flock(fd, op)
         except OSError as exc:
-            holder = _read_holder(fd)
-            os.close(fd)
+            # Only a writer excludes a reader. A refused writer has to ask: if the lock can be
+            # shared, readers hold it, and the record names some earlier writer.
+            readers = not self._readonly and _can_share(fd)
+            holder = None if readers else _read_holder(fd)
+            os.close(fd)  # also drops the shared lock the question may have taken
             raise RuntimeError(self._contention_message(path, holder)) from exc
         self._lock_fd = fd
         if not self._readonly:
-            # Who holds it, for the *next* process's error message. A hint only -- the
-            # flock is authoritative and this record can lie (it names the last writer,
-            # while the lock may currently be held by readers).
+            # Who holds it, for the *next* process's error message. It outlives this lock, so
+            # it is only read back when a writer is known to hold it (see _read_holder).
             os.ftruncate(fd, 0)
             os.write(
                 fd,
@@ -814,12 +827,13 @@ class ChunkPool:
                 + b"\n",
             )
 
-    def _contention_message(self, path: Path, holder: str) -> str:
+    def _contention_message(self, path: Path, holder: str | None) -> str:
         """What to tell the user when the cache lock is already held.
 
-        Two different situations, so two different leads: a writer blocked by anyone, and
-        a ``readonly_cache`` opener blocked by a live writer. Both end with the same
-        diagnostic instructions, because both are answered by the same commands.
+        ``holder`` describes the writer holding it, or is ``None`` when readers do. Three
+        situations, so three leads: a reader blocked by a writer, a writer blocked by
+        readers, and a writer blocked by a writer. All end with the same diagnostic
+        instructions, because all are answered by the same commands.
         """
         how = (
             f"To see who holds it:  fuser -v {path}\n"
@@ -829,25 +843,38 @@ class ChunkPool:
             "deleting it releases nothing -- it only makes the next two processes lock "
             "different\ninodes, which is the corruption this check exists to prevent. A hard "
             "kill (SIGKILL,\nOOM, spot preemption) cannot leave a stale lock: the kernel "
-            "releases it when the\nprocess dies. If you see this message, that process is "
-            "alive."
+            "releases it when the\nprocess dies. If you see this message, a live process "
+            "has the cache open."
         )
         if self._readonly:
             return (
-                f"insitubatch: cache_dir '{self._dir}' is being written right now "
-                f"({holder}), so it\ncannot be opened with readonly_cache=True. That flag "
-                "asserts the cache is complete\nfor what this run reads, and a cache still "
-                "being warmed is not. Wait for the writing\nrun to finish, or point this run "
-                f"at a cache_dir of its own.\n\n{how}"
+                f"insitubatch: cache_dir '{self._dir}' is open for writing\n"
+                f"({holder}),\n"
+                "so it cannot be opened with readonly_cache=True. That flag asserts the cache "
+                "is\ncomplete for what this run reads, and one that is open for writing may "
+                "not be.\n\n"
+                "The writer keeps it until it calls ds.close() or exits, even when no pass is "
+                "running.\nClose it there, or point this run at a cache_dir of its own.\n\n"
+                f"{how}"
+            )
+        if holder is None:
+            return (
+                f"insitubatch: cache_dir '{self._dir}' is open for reading (readonly_cache=True)\n"
+                "by at least one process, so it cannot be opened for writing.\n\n"
+                "Readers keep it until they call ds.close() or exit. They leave no record of "
+                "who they\nare, so use the commands below to find them. If this run only needs "
+                "what is already\ncached, open it with readonly_cache=True too. Otherwise wait "
+                f"for them, or use another\ncache_dir.\n\n{how}"
             )
         return (
             f"insitubatch: cache_dir '{self._dir}' is already open for writing by another\n"
-            f"process ({holder}).\n"
+            f"process or dataset ({holder}).\n"
+            "It stays open until ds.close() is called there or that process exits.\n"
             "\n"
             "Is that expected?\n"
             "  - If you meant to run two jobs against one cache: only one may write. Start "
-            "the\n    others with readonly_cache=True, once this one has finished warming "
-            "it.\n"
+            "the\n    others with readonly_cache=True, once the first has warmed the cache and "
+            "closed it.\n"
             "  - If you did not: two writers silently corrupt each other's chunks, which is "
             "why\n    this is an error rather than a warning. Point them at separate "
             f"cache_dirs.\n\n{how}"

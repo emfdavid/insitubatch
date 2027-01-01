@@ -130,6 +130,7 @@ answer where a training step exists.
 | queue empty, producer waiting for chunks, mostly with reads outstanding | `store` | raise `max_inflight`; check the store is in-region and on the fast backend; if a few reads are slow, [widen `block_chunks`](#when-a-few-reads-are-slow) |
 | as above, **and `inflight_peak == max_inflight`** | `store` | same, but re-measure: if throughput stops improving the network is the floor, not a knob left unturned |
 | queue empty, producer waiting for chunks, mostly with tiles on the decode pool | `decode` | check the `chunk_transform` is vectorized numpy that releases the GIL; then try more [`decode_threads`](#advanced-decode-threads), or more cores |
+| as above, **and `decode_queue_peak < decode_threads`** | `decode` | more threads would sit idle. Raise `max_inflight` if `inflight_peak` reached it, because a read holds its permit until it is decoded; otherwise raise `block_chunks` |
 | queue empty, producer waiting for chunks with *nothing* outstanding, admission parked | `residency` | raise `cache_budget_bytes`, or lower `batch_size` / `block_chunks` / concurrent iterations |
 | queue empty, producer busy in `gather_busy_s` / `batch_transform_busy_s` | `gather` | check the gather run length in `describe()`, and any `batch_transform`: what it computes and what it waits for |
 
@@ -281,14 +282,18 @@ deterministic — so a scoring pass has no shuffle quality to protect.
 
 ## The memory model
 
-Peak memory is the sum of three independently-bounded pieces — none grows with epoch length
-or dataset size:
+Peak memory is the sum of four pieces, each with its own bound. None grows with epoch length:
 
 - **Residency:** `2 × block_chunks × resident_chunk_bytes` — the current window and the next. [Windowed and
   shuffled](#windowed-and-shuffled-hold-the-split-or-release-and-re-read) passes can hold more.
 - **Reads in flight:** `max_inflight × stored_chunk_bytes` — the fetch pipeline.
 - **Batch queue:** `(prefetch_depth + 1) × batch_bytes` — assembled batches awaiting the consumer,
   plus the one it is using.
+- **Scratch:** only with a `chunk_transform`, one whole chunk for each call that is running. The
+  report counts one per variable. Your function needs a single array, so the stored chunks are
+  copied into one before it runs. They stay resident until it returns, so **a transform that shrinks the data does not shrink the peak** of a pass that reads
+  from the store. If it also allocates a full-size result, as `chunk.data = chunk.data - 273.15`
+  does, that is one more chunk, which the report does not count. `chunk.data -= 273.15` avoids it.
 
 `InSituDataset.print_summary()` evaluates all of this for *your* geometry and configuration,
 before any read happens — including the ragged multiplier below, the run length `gather` will
@@ -299,7 +304,11 @@ ds = InSituDataset(store, manifest, batch_size=32, block_chunks=16)
 ds.print_summary()              # ds.print_summary(iterations=2) if you will zip two views
 ```
 
-where a stored chunk is `sample_chunk × ∏inner_chunk × itemsize`, and a resident chunk is
+**Read the estimate as a ceiling**, not a forecast. It is these bounds plus 25% for memory the
+allocator keeps. A pass uses less when the split has fewer than `2 × block_chunks` chunks, when a
+transform shrinks the data, or when the chunks are already in a persisted cache.
+
+A stored chunk is `sample_chunk × ∏inner_chunk × itemsize`, and a resident chunk is
 the **stored chunks that compose it**, held whole:
 `n_stored_chunks × stored_chunk_bytes`. That equals the logical
 `sample_chunk × ∏inner_shape × itemsize` exactly when the chunk grid divides the array
@@ -349,9 +358,39 @@ One chunk of that store is 7.37 GB, so `block_chunks=4` asks for **59 GB** — a
 cannot supply it should say so before the first read, not be OOM-killed halfway through an
 epoch. Passing no budget still sizes itself automatically.
 
+### If it does not fit
+
+`sample_range` and `fractions` choose which chunks are read, not how many are held at once. Lower
+these instead, in this order:
+
+1. **`block_chunks`**, usually the largest term. The cost is a narrower shuffle window, which matters
+   less the more samples a chunk holds.
+2. **`max_inflight`**. It also limits how many chunks decode at once, so stop before the verdict
+   turns to `store` or `decode`.
+3. **The number of variables** in one dataset.
+
+Then **warm a persisted cache once**. A later pass maps finished chunks from disk, so it has no store
+reads in flight and needs no scratch.
+
+A worked example: one variable of NOAA's GEFS analysis, 2,880 timesteps per chunk, stored as 8 shards
+of 1.58 GiB. One chunk is 12.7 GiB.
+
+| settings | residency | in flight | accounted |
+|---|--:|--:|--:|
+| defaults (`block_chunks=16`, `max_inflight=32`) | 405 GiB | 51 GiB | 456 GiB |
+| `block_chunks=1`, `max_inflight=1` | 25.3 GiB | 1.6 GiB | 27.0 GiB |
+
+The second row peaked at 26.7 GiB over a three-chunk pass on a 31 GB machine with 8 vCPUs, so it fits,
+barely. A window of one chunk is still 360 days of samples to shuffle. Reads are the other half of
+the trade: loading a single chunk took 35 s at `max_inflight=1` and about 8 s at 4, for 1.3 GiB more.
+
+Keeping every 4th grid point of two variables with a `chunk_transform`, one chunk of each, peaked at
+26.6 GiB on the first pass. From the persisted cache, the same pass peaked at 1.6 GiB, most of it
+file pages the kernel can take back. *One run each.*
+
 ### Several iterations at once multiply the budget
 
-The three bounds above describe **one** iteration. One `InSituDataset` owns one chunk pool,
+The bounds above describe **one** iteration. One `InSituDataset` owns one chunk pool,
 and every active iteration shares it — `zip(ds.train, ds.val)`, or two `DataLoader`s over the
 same dataset. That is supported, and chunks a windowed read pulls across a split boundary are
 decoded once and reused by both. But each iteration holds its **own** references to the chunks
@@ -496,10 +535,11 @@ Then branch on what you are running:
   it and later epochs read decode-once.
 - Raise `block_chunks` for shuffle quality until the score levels off, which the default of 16 has
   nearly done. Past that it costs memory and helps only with slow reads.
-- If RAM is tight, **`max_inflight` is the cheapest thing to give up**: on the GPU loop
-  measured above, dropping it to 1 cost nothing in steady-state throughput and returned ~12% of peak
-  RSS. Check the verdict afterwards: a loop that needs more bytes per second will fall behind. You pay the cold
-  start once, at the start of a run that lasts hours.
+- If RAM is tight, lower `block_chunks` first ([why](#if-it-does-not-fit)). `max_inflight` can be
+  cheap to give up as well: on the GPU loop measured above, dropping it to 1 cost nothing in
+  steady-state throughput and returned ~12% of peak RSS. That holds when stored chunks are small and
+  the training step is the constraint. Check the verdict afterwards: with one read at a time, only
+  one chunk decodes at a time.
 
 **For inference / single-pass scoring**
 
@@ -520,6 +560,7 @@ Then branch on what you are running:
 | **moderate** | ~8–40 samples/chunk, single inner | the common case; `max_inflight ≈ 32`. Reading each chunk once saves more as `sample_chunk` grows |
 | **fat, single inner** | huge outer chunk, single inner | the stored chunk *is* the outer chunk, so concurrency costs full-chunk memory. **Rechunk the inner dims**, or shrink `sample_chunk` |
 | **fat, spatial** | huge outer chunk, inner grid | small stored chunks make a high `max_inflight` cheap; keep `block_chunks` small for low residency, unless a few reads are slow |
+| **fat, sharded** | huge outer chunk, shards of a GiB or more | a shard is the stored chunk, so both reads and residency are expensive. Start at `block_chunks=1` and `max_inflight=4`, then [see what fits](#if-it-does-not-fit) |
 
 ## Sharing a `cache_dir` between processes
 
@@ -553,7 +594,7 @@ ds = InSituDataset(store, manifest, cache_dir="/data/era5-cache", readonly_cache
 ```
 
 A read-only opener writes nothing — no chunk files, no log entries — and **a cache miss
-raises**, naming the array and chunk. That is what makes it a contract (*this cache is
+raises**, naming the array and chunk, when the pass reaches it rather than at construction. That is what makes it a contract (*this cache is
 complete for what I am about to read*) rather than a performance hint; the usual cause of a
 miss is a different split, `sample_range` or transform set than the run that warmed it.
 `reset_stale_cache=True` is rejected in this mode. Excluding a reader from a *live* writer
@@ -569,8 +610,9 @@ an active reader is a *future* open — a miss — never wrong numbers.
 
 ### If you hit the lock
 
-The error names the holder's PID, host and start time. That is a **hint** read from the
-lockfile; the lock itself is authoritative, so confirm with:
+A writer holds the lock until `ds.close()` or exit, even when no pass is running; in a notebook,
+that is easy to forget. When a writer is in the way, the error names its PID, host and start time.
+Readers leave no record, so when they are in the way, find them with:
 
 ```bash
 fuser -v /data/era5-cache/.insitu.lock
@@ -584,7 +626,7 @@ reintroducing exactly the corruption the check prevents.
 
 There is no such thing as a stale lock, and so no cleanup procedure. The kernel releases it
 when the process dies — `SIGKILL`, OOM and spot preemption included. If you are seeing the
-error, that process is alive.
+error, a live process has the cache open.
 
 ### What a transform edit invalidates
 
@@ -614,14 +656,15 @@ identically.
 Put the two together and the rule is: **a variable is invalidated when the pipeline over it
 changes, not when your configuration stops mentioning it.**
 
-!!! warning "Re-fitted statistics may not invalidate"
+!!! warning "A changed global, closure or statistic may not invalidate"
 
     Without cloudpickle (`insitubatch[cache]`) the fingerprint falls back to hashing a
-    transform's source plus its `repr`, and numpy summarizes any array over 1000 elements in
+    transform's source plus its `repr`. A value the function reads from a global or an enclosing
+    function is not in either, so changing it goes unnoticed. Statistics have the same problem: numpy summarizes any array over 1000 elements in
     `repr`. A `StandardScaler` holding per-gridpoint `mean`/`std` therefore hashes the same
     after a re-fit, and the cache reopens as a **hit** carrying the old normalization. Install
-    the extra, or pass `StandardScaler(..., cache_key=...)` with a version you bump on every
-    fit.
+    the extra, or give the transform a `cache_key` attribute that you change with the value
+    (`StandardScaler(..., cache_key=...)` takes it as an argument).
 
 A load that drops entries rewrites the log (to a temp name, then a rename), so a reset is
 not re-read and re-rejected on every subsequent open. That is safe only because one writer

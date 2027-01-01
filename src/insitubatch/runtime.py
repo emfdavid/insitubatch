@@ -208,7 +208,6 @@ def bottleneck(stats: PassStats) -> tuple[Stage, str]:
     d, t = stats.depths, stats.times
     if not d.batch_queue_samples:
         return "unknown", "no consumer samples: the pass ended before any batch was taken."
-    saturated = d.inflight_peak >= d.max_inflight > 0
     if stats.consumer_idle:
         # Asked before the queue, because "the loader kept up, so your training step is the
         # constraint" is only an answer where a training step exists. A loop with no body
@@ -216,7 +215,7 @@ def bottleneck(stats: PassStats) -> tuple[Stage, str]:
         # is then a matter of how the producer threads interleave, and the starvation
         # thresholds below would fire on every such loop besides. Name what limits raw
         # throughput and say plainly what the number means.
-        top, why = _dominant(t, saturated)
+        top, why = _dominant(t, d)
         share = t.consumer_s / stats.wall_s if stats.wall_s else 0.0
         return top, (
             f"your loop body took {t.consumer_s:.2f}s of {stats.wall_s:.1f}s wall "
@@ -237,7 +236,7 @@ def bottleneck(stats: PassStats) -> tuple[Stage, str]:
             "rather than a bottleneck.",
         )
 
-    return _dominant(t, saturated)
+    return _dominant(t, d)
 
 
 def _shares(t: StageTimes) -> dict[Stage, float]:
@@ -261,7 +260,7 @@ def _shares(t: StageTimes) -> dict[Stage, float]:
     }
 
 
-def _dominant(t: StageTimes, saturated: bool) -> tuple[Stage, str]:
+def _dominant(t: StageTimes, d: Depths) -> tuple[Stage, str]:
     """The stage owning the producer's time, or ``unknown`` if none clearly does."""
     total = t.producer_s
     if total <= 0:
@@ -304,7 +303,7 @@ def _dominant(t: StageTimes, saturated: bool) -> tuple[Stage, str]:
                 "something of their own, or a chunk_transform holds the GIL and stalls them. "
                 "Time each transform alone to tell which.",
             )
-    advice = advice_for("store_saturated" if top == "store" and saturated else top)
+    advice = _advice(top, d)
     parked = t.admission_parked_s / total
     if top != "residency" and parked >= PARKED_ENOUGH:
         # Parking is backpressure: whatever is slow downstream pins chunks until the budget
@@ -316,6 +315,19 @@ def _dominant(t: StageTimes, saturated: bool) -> tuple[Stage, str]:
             "this first and check whether the parking goes with it."
         )
     return top, advice
+
+
+def _advice(stage: Stage, d: Depths) -> str:
+    """The advice for ``stage``, given which limits this pass actually reached."""
+    saturated = d.inflight_peak >= d.max_inflight > 0
+    if stage == "store" and saturated:
+        return advice_for("store_saturated")
+    if stage == "decode" and 0 < d.decode_queue_peak < d.decode_threads:
+        # A read holds its permit through its decode, so the permits cap the decodes too. With
+        # threads left over, adding more changes nothing: say what kept them short of work.
+        used = f"At most {d.decode_queue_peak} of {d.decode_threads} decode threads had work. "
+        return used + advice_for("decode_few_permits" if saturated else "decode_few_chunks")
+    return advice_for(stage)
 
 
 def advice_for(stage: str) -> str:
@@ -338,9 +350,20 @@ def advice_for(stage: str) -> str:
             "than a knob left unturned. Check region and backend before concluding that."
         ),
         "decode": (
-            "codec decode and chunk_transform dominated. Raise decode_threads, and check "
-            "the chunk_transform is vectorized numpy that releases the GIL -- a "
-            "per-element Python transform serializes the whole decode pool."
+            "codec decode and chunk_transform dominated, with every decode thread in use. "
+            "Check the chunk_transform is vectorized numpy that releases the GIL -- a "
+            "per-element Python transform serializes the whole decode pool. Then, if there "
+            "are cores to spare, raise ds.scheduler_config.decode_threads."
+        ),
+        "decode_few_permits": (
+            "codec decode and chunk_transform dominated, and max_inflight is what limits how "
+            "many run at once: a read holds its permit until it is decoded. Raise max_inflight, "
+            "and check the chunk_transform is vectorized numpy that releases the GIL."
+        ),
+        "decode_few_chunks": (
+            "codec decode and chunk_transform dominated, but the pass reads only so far ahead "
+            "and there were too few chunks in reach to go round. Raise block_chunks if memory "
+            "allows, and check the chunk_transform is vectorized numpy that releases the GIL."
         ),
         "gather": (
             "batch assembly dominated. Check the gather run length (see describe()) and "
