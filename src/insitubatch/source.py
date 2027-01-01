@@ -46,7 +46,7 @@ from .scheduler import Scheduler, SchedulerConfig
 from .shuffle import DrawOrder, block_shuffled_order, sequential_order
 from .split import SplitManifest, valid_anchor_range
 from .store import close_store, open_geometries
-from .summary import DatasetReport, describe, print_summary, working_set_bytes
+from .summary import DatasetReport, describe, print_summary, split_bytes, working_set_bytes
 from .transforms import BatchTransform, ChunkTransform
 from .types import ArrayGeometry, Batch, SplitName, StoredChunkRead
 
@@ -296,6 +296,13 @@ class InSituDataset:
             assembles=bool(self.chunk_transforms),
             releases_spill=self.reread_spill,
         )
+        everything = split_bytes(
+            [self.geometries[label] for label in self.variables],
+            [self._out_geometries[label] for label in self.variables],
+            manifest,
+            ref_spc=self._ref_spc,
+            assembles=bool(self.chunk_transforms),
+        )
         # Sized for ONE iteration, deliberately. Every active iteration shares this pool and
         # holds its own references, so N concurrent iterations need ~N x this -- but the engine
         # cannot know N, and guessing high would cost memory in the single-iteration case that
@@ -333,6 +340,7 @@ class InSituDataset:
             backing_dir=cache_dir,
             budget_bytes=self.cache_budget_bytes,
             iteration_bytes=working_set,
+            split_bytes=everything,
             persist=persist,
             readonly_cache=readonly_cache,
             reset_stale_cache=reset_stale_cache,

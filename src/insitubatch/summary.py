@@ -62,6 +62,7 @@ class VariableReport(TypedDict):
     sample_chunk_size: int
     n_samples: int
     n_chunks: int
+    n_chunks_read: int  # of those, how many any split reads, through any view of the array
     offset: int
     inner_shape: tuple[int, ...]
     inner_chunks: tuple[int, ...]
@@ -157,6 +158,42 @@ def gather_run_bytes(geom: ArrayGeometry) -> int:
     return run
 
 
+def chunks_read(
+    geoms: Iterable[ArrayGeometry], manifest: SplitManifest, ref_spc: int
+) -> dict[str, int]:
+    """How many chunks of each array the splits read, by path: every split, every view of it.
+
+    No pass can hold or fetch more than this, so it caps whatever the window asks for.
+    """
+    anchors = np.unique(np.concatenate([np.asarray(c, np.int64) for c in manifest.chunks.values()]))
+    touched: dict[str, list[np.ndarray]] = {}
+    for g in geoms:
+        first = anchors * ref_spc + g.offset
+        lo = first // g.sample_chunk_size
+        hi = (first + ref_spc - 1) // g.sample_chunk_size
+        width = int((hi - lo).max(initial=0))
+        ids = np.concatenate([np.minimum(lo + k, hi) for k in range(width + 1)])
+        touched.setdefault(g.path, []).append(ids[(ids >= 0) & (ids < g.n_chunks)])
+    return {path: len(np.unique(np.concatenate(ids))) for path, ids in touched.items()}
+
+
+def split_bytes(
+    geoms: list[ArrayGeometry],
+    out_geoms: list[ArrayGeometry],
+    manifest: SplitManifest,
+    *,
+    ref_spc: int,
+    assembles: bool,
+) -> int:
+    """What the pool is charged with every chunk of every split resident at once."""
+    largest: dict[str, int] = {}
+    for g, o in zip(geoms, out_geoms, strict=True):
+        charge = slot_charge_bytes(g, o, assembles=assembles)
+        largest[g.path] = max(largest.get(g.path, 0), charge)
+    counts = chunks_read(geoms, manifest, ref_spc)
+    return sum(counts[path] * charge for path, charge in largest.items())
+
+
 def working_set_bytes(
     geoms: list[ArrayGeometry],
     out_geoms: list[ArrayGeometry],
@@ -188,12 +225,16 @@ def working_set_bytes(
     under-provisions the budget, and the pool then starves mid-epoch, which is a hang-shaped
     failure rather than a slow one.
 
+    Never more than :func:`split_bytes`: once everything the splits read fits, nothing waits.
+
     Sized from the **output** geometry: the pool caches post-transform chunks, so a regrid
     that grows (or shrinks) the data changes the footprint the budget must hold.
     """
     offsets = [g.offset for g in geoms]
     windowed = any(o != 0 for o in offsets)
     uniform_spc = len({g.sample_chunk_size for g in geoms}) == 1
+
+    everything = split_bytes(geoms, out_geoms, manifest, ref_spc=ref_spc, assembles=assembles)
 
     def bytes_per_chunk(g: ArrayGeometry, o: ArrayGeometry) -> int:
         return slot_charge_bytes(g, o, assembles=assembles)
@@ -242,7 +283,7 @@ def working_set_bytes(
             n_train_chunks = len(manifest.chunks[SplitName.TRAIN.value])
             reach = n_train_chunks + -(-span // spc0)
             working_set = max(working_set, reach * sum(per_path.values()))
-        return working_set
+        return min(working_set, everything)
 
     # Non-uniform chunk size: a variable maps the reference anchor grid onto its own chunks,
     # so a block touches a variable-specific chunk count. A 2-block read-ahead window of
@@ -266,15 +307,17 @@ def working_set_bytes(
         # different-axis-chunking is today a modest-sized microscopy case.
         train_samples = len(manifest.chunks[SplitName.TRAIN.value]) * ref_spc
         working_set = max(working_set, sum(var_bytes(g, o, train_samples) for g, o in pairs))
-    return working_set
+    return min(working_set, everything)
 
 
 def _variable_report(
-    label: str, src: ArrayGeometry, out: ArrayGeometry, *, assembles: bool
+    label: str, src: ArrayGeometry, out: ArrayGeometry, *, assembles: bool, n_read: int
 ) -> VariableReport:
     stored = int(np.prod(src.tile_shape(), dtype=np.int64)) * src.dtype.itemsize
     logical = int(np.prod(out.slot_shape(0), dtype=np.int64)) * out.dtype.itemsize
     slot = slot_charge_bytes(src, out, assembles=assembles)
+    # The grid's own cost: what is read against what is in bounds, whatever a transform does next.
+    in_bounds = int(np.prod(src.slot_shape(0), dtype=np.int64)) * src.dtype.itemsize
     return VariableReport(
         label=label,
         path=src.path,
@@ -285,6 +328,7 @@ def _variable_report(
         sample_chunk_size=src.sample_chunk_size,
         n_samples=src.n_samples,
         n_chunks=src.n_chunks,
+        n_chunks_read=n_read,
         offset=src.offset,
         inner_shape=src.inner_shape,
         inner_chunks=src.inner_chunks,
@@ -292,7 +336,7 @@ def _variable_report(
         stored_chunk_bytes=stored,
         logical_chunk_bytes=logical,
         slot_bytes=slot,
-        ragged_multiplier=(slot / logical) if logical else 1.0,
+        ragged_multiplier=(src.chunk_bytes / in_bounds) if in_bounds else 1.0,
         gather_run_bytes=gather_run_bytes(src),
         output_inner_shape=out.inner_shape,
         output_dtype=str(out.dtype),
@@ -359,6 +403,11 @@ def _notes(variables: dict[str, VariableReport], cfg: ConfigReport) -> list[Note
                 )
             )
         if v["ragged_multiplier"] > 1.001:
+            how_long = (
+                "Each chunk is charged the padded size until the chunk_transform has run."
+                if cfg["assembles"]
+                else "The budget charges the padded size; this is real memory."
+            )
             notes.append(
                 Note(
                     code="ragged-grid",
@@ -368,7 +417,7 @@ def _notes(variables: dict[str, VariableReport], cfg: ConfigReport) -> list[Note
                         f"residency is {v['ragged_multiplier']:.3f}x the logical chunk: the "
                         f"chunk grid {v['inner_chunks']} does not divide {v['inner_shape']}, "
                         "and stored chunks are kept whole (padding included) rather than "
-                        "clipped. The budget charges the padded size; this is real memory."
+                        f"clipped. {how_long}"
                     ),
                 )
             )
@@ -430,7 +479,7 @@ def _notes(variables: dict[str, VariableReport], cfg: ConfigReport) -> list[Note
 def _inflight_bytes(variables: Iterable[VariableReport], max_inflight: int) -> int:
     """The most the reads in flight can hold: every permit on the largest stored chunks.
 
-    There can be fewer chunks than permits, and views of one array read the same chunks.
+    The splits can read fewer chunks than permits, and views of one array read the same chunks.
     """
     arrays = {v["path"]: (v["stored_chunk_bytes"], _stored_chunks(v)) for v in variables}
     total, permits = 0, max_inflight
@@ -442,7 +491,7 @@ def _inflight_bytes(variables: Iterable[VariableReport], max_inflight: int) -> i
 
 
 def _stored_chunks(v: VariableReport) -> int:
-    return v["n_chunks"] * v["stored_chunks_per_chunk"]
+    return v["n_chunks_read"] * v["stored_chunks_per_chunk"]
 
 
 def _grouped(notes: list[Note]) -> list[Note]:
@@ -465,9 +514,14 @@ def describe(ds: InSituDataset, *, iterations: int = 1) -> DatasetReport:
         raise ValueError(f"iterations must be >= 1, got {iterations}")
 
     assembles = bool(ds.chunk_transforms)
+    n_read = chunks_read(ds.geometries.values(), ds.manifest, ds._ref_spc)
     variables = {
         label: _variable_report(
-            label, ds.geometries[label], ds._out_geometries[label], assembles=assembles
+            label,
+            ds.geometries[label],
+            ds._out_geometries[label],
+            assembles=assembles,
+            n_read=n_read[ds.geometries[label].path],
         )
         for label in ds.variables
     }
@@ -524,7 +578,10 @@ def describe(ds: InSituDataset, *, iterations: int = 1) -> DatasetReport:
         if assembles
         else 0
     )
-    residency = ds.cache_budget_bytes * iterations
+    everything = split_bytes(
+        geoms, out_geoms, ds.manifest, ref_spc=ds._ref_spc, assembles=assembles
+    )
+    residency = min(ds.cache_budget_bytes * iterations, everything)
     mem = MemoryReport(
         iterations=iterations,
         residency_bytes=residency,
@@ -638,12 +695,14 @@ def print_summary(report: DatasetReport, file: TextIO | None = None) -> None:
     auto = " (automatic: the working-set floor)" if mem["budget_is_automatic"] else ""
     out.append("")
     out.append(f"memory, accounted, for {mem['iterations']} concurrent iteration(s)")
-    out.append(f"  residency   {_bytes(mem['residency_bytes']):>12}   budget{auto}")
+    asked = cfg["cache_budget_bytes"] * mem["iterations"]
+    held = f"budget{auto}" if asked <= mem["residency_bytes"] else "every chunk the splits read"
+    out.append(f"  residency   {_bytes(mem['residency_bytes']):>12}   {held}")
     chunks = sum({v["path"]: _stored_chunks(v) for v in report["variables"].values()}.values())
     held = (
         "max_inflight x stored chunk"
         if chunks >= cfg["max_inflight"]
-        else f"all {chunks} stored chunks, fewer than max_inflight"
+        else f"all {chunks} stored chunks the splits read, fewer than max_inflight"
     )
     out.append(f"  in flight   {_bytes(mem['inflight_bytes']):>12}   {held}")
     # Their output is unknown until they run, and this report runs nothing.
@@ -701,4 +760,4 @@ def _wrap(text: str, *, width: int, indent: int) -> str:
     return f"\n{pad}".join(lines)
 
 
-__all__ = ["DatasetReport", "describe", "print_summary", "working_set_bytes"]
+__all__ = ["DatasetReport", "describe", "print_summary", "split_bytes", "working_set_bytes"]

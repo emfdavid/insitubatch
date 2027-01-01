@@ -285,7 +285,8 @@ deterministic — so a scoring pass has no shuffle quality to protect.
 Peak memory is the sum of four pieces, each with its own bound. None grows with epoch length:
 
 - **Residency:** `2 × block_chunks × resident_chunk_bytes` — the current window and the next. [Windowed and
-  shuffled](#windowed-and-shuffled-hold-the-split-or-release-and-re-read) passes can hold more.
+  shuffled](#windowed-and-shuffled-hold-the-split-or-release-and-re-read) passes can hold more. Never
+  more than the chunks your splits read.
 - **Reads in flight:** `max_inflight × stored_chunk_bytes` — the fetch pipeline.
 - **Batch queue:** `(prefetch_depth + 1) × batch_bytes` — assembled batches awaiting the consumer,
   plus the one it is using.
@@ -305,8 +306,8 @@ ds.print_summary()              # ds.print_summary(iterations=2) if you will zip
 ```
 
 **Read the estimate as a ceiling**, not a forecast. It is these bounds plus 25% for memory the
-allocator keeps. A pass uses less when the split has fewer than `2 × block_chunks` chunks, when a
-transform shrinks the data, or when the chunks are already in a persisted cache.
+allocator keeps. A pass uses less when a transform shrinks the data, because each chunk is charged at
+its full size until the transform has run, and when the chunks are already in a persisted cache.
 
 A stored chunk is `sample_chunk × ∏inner_chunk × itemsize`, and a resident chunk is
 the **stored chunks that compose it**, held whole:
@@ -399,6 +400,8 @@ it is working on, so residency is the sum, not the maximum:
 ```
 cache_budget_bytes  >=  n_concurrent_iterations x (2 x block_chunks x resident_chunk_bytes)
 ```
+
+A budget that holds every chunk the splits read is always enough, however many iterations share it.
 
 **The auto-sized default is deliberately computed for one iteration, and stays that way.**
 The engine cannot know how many iterations you intend to run, so any automatic multiplier

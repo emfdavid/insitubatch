@@ -111,7 +111,7 @@ def test_an_explicit_budget_is_not_reported_as_automatic(write_zarr):
         cache_budget_bytes=64 << 20,
     )
     report = ds.describe()
-    assert report["memory"]["residency_bytes"] == 64 << 20
+    assert report["config"]["cache_budget_bytes"] == 64 << 20
     assert report["memory"]["budget_is_automatic"] is False
 
 
@@ -302,7 +302,7 @@ def test_the_in_flight_row_says_what_limits_it(write_zarr):
     ds, _ = _dataset(write_zarr, **small, max_inflight=16)
     assert "max_inflight x stored chunk" in _render(ds)
     ds, _ = _dataset(write_zarr, **small, max_inflight=17)
-    assert "all 16 stored chunks, fewer than max_inflight" in _render(ds)
+    assert "all 16 stored chunks the splits read, fewer than max_inflight" in _render(ds)
 
 
 def test_in_flight_memory_fills_the_largest_chunks_first(tmp_path):

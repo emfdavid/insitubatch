@@ -802,6 +802,10 @@ class Scheduler:
                                     self._decode_pool, _timed_deliver, w.deliver, tile
                                 )
                             self.stats.assemble_s += cost
+                            # A transform can leave the chunk smaller than it was admitted at,
+                            # which is room for a parked admission.
+                            if self._capacity is not None:
+                                self._capacity.set()
                         else:
                             # Inline on the loop: a dict assignment and a counter. Timing it
                             # would cost more than it measures, and it is not a stage anyone

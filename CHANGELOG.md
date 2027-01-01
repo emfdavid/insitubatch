@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **The memory estimate and budget were too high for small splits and shrinking transforms.
+  Part of #115.**
+  - Memory was charged for `2 × block_chunks` chunks and `max_inflight` reads even when the splits
+    have fewer. One 12.7 GiB chunk was estimated at 570 GiB with the default settings. Both are now
+    capped at what the splits read, and a budget that holds all of it is accepted, for any number of
+    concurrent iterations.
+  - A chunk stayed charged at its stored size after a `chunk_transform` had shrunk it, so the cache
+    kept fewer chunks than it had room for. The charge now drops once the transform has run.
+  - A transform that returns a slice no longer keeps the whole chunk in memory, and one that returns
+    a dtype it did not declare is held at the declared one. A wrong shape now always raises; one that
+    numpy could broadcast used to give wrong values.
+  - The `ragged-grid` note reported the transform's ratio as the chunk grid's.
+
 - **Docs fixes from a usability test.** The README shows a complete transform of each kind. Tuning says
   what a `chunk_transform` adds to memory, and what to lower first when a run does not fit, with a
   worked example. The README's cache rules say that an idle writer still excludes readers.
