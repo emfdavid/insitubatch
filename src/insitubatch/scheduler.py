@@ -793,8 +793,7 @@ class Scheduler:
                         # This loop is zarr's, shared with the whole process: running user
                         # code on it would stall every other zarr caller.
                         if self.pool.assembles:
-                            self.stats.decode_enter()
-                            try:
+                            with self.stats.decode:
                                 # Bind the cost to a local FIRST. `x += await f()` loads x
                                 # before evaluating the RHS, so the await suspends between
                                 # the load and the store and concurrent tile tasks each
@@ -804,8 +803,6 @@ class Scheduler:
                                 cost = await self._loop.run_in_executor(
                                     self._decode_pool, _timed_deliver, w.deliver, tile
                                 )
-                            finally:
-                                self.stats.decode_exit()
                             self.stats.assemble_s += cost
                         else:
                             # Inline on the loop: a dict assignment and a counter. Timing it
@@ -826,17 +823,8 @@ class Scheduler:
         key = ctx.path + "/" + ctx.encode(phys)
         # One path for every backend. We are on zarr's loop, which is the loop an async
         # fsspec session is bound to, so gcsfs and obstore are both a plain inline await.
-        # perf_counter: this is a wait on the network. `fetch_wait_s` sums it across the tiles
-        # in flight, so it exceeds wall time by design; enter/exit keep the wall-clock union,
-        # which is the one comparable with the other stages.
-        t0 = time.perf_counter()
-        self.stats.fetch_enter(t0)
-        try:
+        with self.stats.fetch:
             buf = await ctx.store.get(key, prototype=self._proto)
-        finally:
-            t1 = time.perf_counter()
-            self.stats.fetch_exit(t1)
-        self.stats.fetch_wait_s += t1 - t0
         if buf is None:  # absent chunk == all fill_value (zarr's getitem semantics)
             tile = np.full(ctx.chunk_shape, ctx.fill_value, dtype=ctx.dtype)
         else:
@@ -844,13 +832,10 @@ class Scheduler:
             # loop's default executor and would make us a guest that retunes its host.
             # `_timed_decode` measures on the pool thread and returns the cost; we add it
             # here, on the loop, which is what keeps the collector single-writer.
-            self.stats.decode_enter()
-            try:
+            with self.stats.decode:
                 decoded, cpu_s = await self._loop.run_in_executor(
                     self._decode_pool, _timed_decode, ctx.codec, buf, ctx.spec
                 )
-            finally:
-                self.stats.decode_exit()
             self.stats.decode_s += cpu_s
             tile = decoded.as_numpy_array()
         # Seam 2: the decoded tile is in physical order; move the sample axis to the front

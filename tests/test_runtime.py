@@ -35,6 +35,7 @@ from insitubatch.runtime import (
     RESIDENCY_YIELD,
     SEPARATION,
     STARVED_ENOUGH,
+    Occupancy,
     Stage,
     StatsCollector,
     format_pass,
@@ -255,31 +256,35 @@ def test_queue_sampling_classifies_empty_and_fed():
     assert c.queue_peak == 4
 
 
-def test_decode_depth_tracks_its_peak_not_its_last_value():
-    c = StatsCollector()
-    c.decode_enter()
-    c.decode_enter()
-    c.decode_enter()
-    c.decode_exit()
-    c.decode_exit()
-    c.decode_exit()
-    assert c.decode_inflight == 0
-    assert c.decode_queue_peak == 3
+def test_occupancy_tracks_its_peak_not_its_last_value():
+    occ = Occupancy()
+    with occ, occ, occ:
+        assert occ.depth == 3
+    with occ:
+        pass
+    assert occ.depth == 0
+    assert occ.peak == 3
 
 
-def test_overlapping_reads_count_once_toward_busy_time():
-    """Busy time is the union of the reads' spans, and the gap between them is not in it."""
+def test_overlapping_tasks_count_once_toward_busy_and_each_toward_the_sum(monkeypatch):
+    """Busy is the union of the spans, the sum is every span, and a gap is in neither."""
+    clock = iter([0.0, 1.0, 3.0, 4.0, 10.0, 11.0])
+    monkeypatch.setattr("insitubatch.runtime.time.perf_counter", lambda: next(clock))
     c = StatsCollector()
-    c.fetch_enter(now=0.0)
-    c.fetch_enter(now=1.0)  # overlaps the first
-    c.fetch_exit(now=3.0)
-    c.fetch_exit(now=4.0)
-    assert c.fetch_busy_s == 4.0  # not 3 + 3
-    c.fetch_enter(now=10.0)  # after a 6 s gap with nothing outstanding
-    assert c.fetch_busy_s == 4.0  # a read counts once it ends
-    c.fetch_exit(now=11.0)
-    assert c.fetch_busy_s == 5.0
-    assert c.times().fetch_busy_s == 5.0
+    with c.fetch, c.fetch:  # 0 to 4, and 1 to 3 inside it
+        pass
+    assert (c.fetch.busy_s, c.fetch.summed_s) == (4.0, 6.0)
+    with c.fetch:  # 10 to 11, after a gap with nothing outstanding
+        pass
+    assert (c.fetch.busy_s, c.fetch.summed_s) == (5.0, 7.0)
+    assert (c.times().fetch_busy_s, c.times().fetch_wait_s) == (5.0, 7.0)
+
+
+def test_occupancy_closes_when_its_body_raises():
+    occ = Occupancy()
+    with pytest.raises(OSError, match="gone"), occ:
+        raise OSError("gone")
+    assert occ.depth == 0
 
 
 def test_collector_takes_no_lock():
@@ -288,7 +293,8 @@ def test_collector_takes_no_lock():
     If someone adds one, they have either introduced contention on the hot path or papered
     over a broken ownership rule -- both worth failing a test over.
     """
-    assert not any("lock" in s.lower() for s in StatsCollector.__slots__)
+    slots = (*StatsCollector.__slots__, *Occupancy.__slots__)
+    assert not any("lock" in s.lower() for s in slots)
 
 
 # -- wiring, against a real store --------------------------------------------------
@@ -354,6 +360,7 @@ def test_a_failed_read_still_ends_its_busy_time(write_zarr):
         list(ds.train)
     assert ds.last_pass is not None
     assert ds.last_pass.times.fetch_busy_s >= 0.01
+    assert ds.last_pass.times.fetch_wait_s >= 0.01, "a failed read was waited on too"
 
 
 def test_each_pass_gets_its_own_report(write_zarr):
