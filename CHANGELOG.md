@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **New docs page: How it works.** It follows one batch from the store to the training step, with
+  figures. The docs navigation is now grouped into sections. `python -m bench.tail_latency`
+  reproduces the page's measurement of what a few slow reads cost.
+
 - **`as_tf_dataset` did not work with a `batch_transform` that changes the batch. Resolves #55.**
   It declared the batch's shape to TensorFlow without running the transforms. Cropping, or adding
   or dropping a variable, failed on the first batch. A changed dtype was worse: TensorFlow cast it

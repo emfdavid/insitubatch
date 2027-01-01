@@ -1,0 +1,52 @@
+<svg viewBox="0 0 720 240" role="img" aria-label="Chunks leave the store, are read under the max_inflight limit, sit decoded in the pool under cache_budget_bytes, and leave as batches queued under prefetch_depth. When a chunk is finished with, its permit returns and the next chunk may be read.">
+<text x="0" y="14" class="h">Warehouse</text>
+<text x="196" y="14" class="h">On the road</text>
+<text x="404" y="14" class="h">The floor</text>
+<text x="600" y="14" class="h">Customer</text>
+<rect class="rest" x="6" y="34" width="84" height="20" rx="2"/>
+<rect class="rest" x="6" y="60" width="84" height="20" rx="2"/>
+<rect class="rest" x="6" y="86" width="84" height="20" rx="2"/>
+<rect class="rest" x="6" y="112" width="84" height="20" rx="2"/>
+<rect class="box" x="0" y="28" width="96" height="108" rx="3"/>
+<path class="line" d="M100 82L182 82"/><path class="tip" d="M190 82L182 86L182 78Z"/>
+<rect class="d" x="206" y="36" width="100" height="24" rx="2"/>
+<text x="256" y="53" class="k m">read</text>
+<rect class="d" x="206" y="70" width="100" height="24" rx="2"/>
+<text x="256" y="87" class="k m">read</text>
+<rect class="off" x="206" y="104" width="100" height="24" rx="2"/>
+<text x="256" y="121" class="s m">free slot</text>
+<rect class="box" x="196" y="28" width="120" height="108" rx="3"/>
+<path class="line" d="M320 82L390 82"/><path class="tip" d="M398 82L390 86L390 78Z"/>
+<rect class="a" x="412" y="36" width="88" height="18" rx="2"/>
+<text x="456" y="50" class="w m">A</text>
+<rect class="b" x="412" y="60" width="88" height="18" rx="2"/>
+<text x="456" y="74" class="k m">B</text>
+<rect class="c" x="412" y="84" width="88" height="18" rx="2"/>
+<text x="456" y="98" class="k m">C</text>
+<rect class="off" x="412" y="110" width="88" height="18" rx="2"/>
+<rect class="box" x="404" y="28" width="104" height="108" rx="3"/>
+<path class="line" d="M512 82L586 82"/><path class="tip" d="M594 82L586 86L586 78Z"/>
+<rect class="box" x="600" y="28" width="120" height="108" rx="3"/>
+<rect class="box" x="608" y="38" width="104" height="20" rx="2"/>
+<rect class="a" x="612" y="42" width="21" height="12" rx="1"/>
+<rect class="c" x="636.5" y="42" width="21" height="12" rx="1"/>
+<rect class="b" x="661" y="42" width="21" height="12" rx="1"/>
+<rect class="a" x="685.5" y="42" width="21" height="12" rx="1"/>
+<rect class="box" x="608" y="68" width="104" height="20" rx="2"/>
+<rect class="b" x="612" y="72" width="21" height="12" rx="1"/>
+<rect class="c" x="636.5" y="72" width="21" height="12" rx="1"/>
+<rect class="a" x="661" y="72" width="21" height="12" rx="1"/>
+<rect class="b" x="685.5" y="72" width="21" height="12" rx="1"/>
+<text x="660" y="118" class="m">training step</text>
+<text x="0" y="160">the store</text>
+<text x="0" y="177" class="s"></text>
+<text x="196" y="160">max_inflight</text>
+<text x="196" y="177" class="s">reads at once</text>
+<text x="404" y="160">cache_budget_bytes</text>
+<text x="404" y="177" class="s">decoded chunks held</text>
+<text x="600" y="160">prefetch_depth</text>
+<text x="600" y="177" class="s">batches waiting</text>
+<path class="line" d="M456 190V214H152V100"/>
+<path class="tip" d="M152 92L148 100H156Z"/>
+<text x="152" y="232" class="s">when a chunk is finished with, its permit goes back, so the next may leave</text>
+</svg>

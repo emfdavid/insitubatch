@@ -30,6 +30,9 @@ where per-sample workers re-read it (the win grows with samples-per-chunk). It i
 universal speed win: at the one-sample-per-chunk (GRIB) end, or against an unbounded gather on
 large fields, a tuned pool can edge ahead per byte. Numbers: [Benchmarks](benchmarks.md).
 
+**New here?** [How it works](how-it-works.md) follows one batch from the store to your training
+step, with pictures.
+
 ## Cross-domain examples
 
 Five runnable showcases, each a *different* geometry on a real public store — and each with

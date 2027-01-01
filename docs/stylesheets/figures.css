@@ -1,0 +1,26 @@
+/* Inline SVG figures (docs/figures/hiw_*.svg). Inlined with a snippet rather than an <img>, so
+   they follow the light/dark toggle. Chunk colours are always paired with a letter. */
+.fig { margin: 1.6rem 0; overflow-x: auto; }
+.fig svg { display: block; width: 100%; min-width: 560px; height: auto; }
+.md-typeset .fig figcaption { max-width: none; margin: .6rem 0 0; font-size: .68rem; font-style: normal; text-align: left; color: var(--md-default-fg-color--light); }
+.fig text { fill: var(--md-default-fg-color); font-family: var(--md-text-font-family, sans-serif); font-size: 13px; }
+.fig text.h { font-weight: 700; }
+.fig text.s { fill: var(--md-default-fg-color--light); font-size: 12px; }
+.fig text.m { text-anchor: middle; }
+.fig text.e { text-anchor: end; }
+.fig text.w { fill: #fff; font-weight: 700; }
+.fig .box { fill: none; stroke: var(--md-default-fg-color--light); stroke-width: 1.5; }
+.fig .off { fill: none; stroke: var(--md-default-fg-color--lighter); stroke-width: 1.2; stroke-dasharray: 4 3; }
+.fig .rest { fill: var(--md-default-fg-color--lightest); }
+.fig .line { fill: none; stroke: var(--md-default-fg-color--light); stroke-width: 1.5; }
+.fig .tip { fill: var(--md-default-fg-color--light); }
+.fig .a { fill: #257de0; } .fig .b { fill: #f47230; } .fig .c { fill: #00b894; } .fig .d { fill: #f2a600; }
+.fig text.k { fill: #0b0b0b; font-weight: 700; }
+.fig .slow { fill: #dc3c3d; }
+[data-md-color-scheme="slate"] .fig .a { fill: #338ced; }
+[data-md-color-scheme="slate"] .fig .b { fill: #e76624; }
+[data-md-color-scheme="slate"] .fig .c { fill: #00a888; }
+[data-md-color-scheme="slate"] .fig .d { fill: #d28e05; }
+
+/* Names in table cells: scroll the table rather than break a name mid-word. */
+.md-typeset table:not([class]) code { word-break: normal; white-space: nowrap; }

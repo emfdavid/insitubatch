@@ -8,6 +8,7 @@ edit_uri: edit/main/docs/
 theme:
   name: material
   features:
+    - navigation.tabs
     - navigation.sections
     - navigation.top
     - content.code.copy
@@ -30,20 +31,28 @@ theme:
 
 nav:
   - Home: index.md
-  - Contributing: contributing.md
-  - Examples: examples.md
-  - SDSS public dataset: sdss-dataset.md
-  - Architecture: architecture.md
-  - Tuning: tuning.md
-  - Benchmarks: benchmarks.md
-  - WeatherBench2 walkthrough: walkthrough.md
-  - API reference: api.md
-  - Design rationale: https://github.com/emfdavid/insitubatch/blob/main/DESIGN.md
-  - Benchmark plan: https://github.com/emfdavid/insitubatch/blob/main/bench/benchmark_plan.md
-  - AWS ops runbook: https://github.com/emfdavid/insitubatch/blob/main/bench/ops_aws.md
-  - GCP ops runbook: https://github.com/emfdavid/insitubatch/blob/main/bench/ops_gcp.md
-  - Governance: https://github.com/emfdavid/insitubatch/blob/main/GOVERNANCE.md
-  - Code of Conduct: https://github.com/emfdavid/insitubatch/blob/main/CODE_OF_CONDUCT.md
+  - Learn:
+      - How it works: how-it-works.md
+      - WeatherBench2 walkthrough: walkthrough.md
+      - Examples: examples.md
+      - SDSS public dataset: sdss-dataset.md
+  - Use:
+      - Tuning: tuning.md
+      - API reference: api.md
+  - Internals:
+      - Architecture: architecture.md
+      - Benchmarks: benchmarks.md
+      - Design rationale: https://github.com/emfdavid/insitubatch/blob/main/DESIGN.md
+  - Project:
+      - Contributing: contributing.md
+      - Governance: https://github.com/emfdavid/insitubatch/blob/main/GOVERNANCE.md
+      - Code of Conduct: https://github.com/emfdavid/insitubatch/blob/main/CODE_OF_CONDUCT.md
+      - Benchmark plan: https://github.com/emfdavid/insitubatch/blob/main/bench/benchmark_plan.md
+      - AWS ops runbook: https://github.com/emfdavid/insitubatch/blob/main/bench/ops_aws.md
+      - GCP ops runbook: https://github.com/emfdavid/insitubatch/blob/main/bench/ops_gcp.md
+
+extra_css:
+  - stylesheets/figures.css
 
 plugins:
   - search

@@ -1,0 +1,80 @@
+<svg viewBox="0 0 720 258" role="img" aria-label="Two ways to fetch the same batch of eight samples stored in four chunks of four. Fetching per sample makes eight trips and hauls 32 samples. Fetching per chunk makes four trips, hauls 16, and keeps the spare eight for the next batch.">
+<text x="0" y="14" class="h">One trip per sample</text>
+<text x="390" y="14" class="h">One trip per pallet</text>
+<rect class="box" x="3" y="31" width="62" height="53" rx="3"/>
+<rect class="a" x="6" y="34" width="56" height="11" rx="1"/>
+<rect class="rest" x="6" y="46" width="56" height="11" rx="1"/>
+<rect class="rest" x="6" y="58" width="56" height="11" rx="1"/>
+<rect class="rest" x="6" y="70" width="56" height="11" rx="1"/>
+<text x="34" y="102" class="h m">A</text>
+<rect class="box" x="87" y="31" width="62" height="53" rx="3"/>
+<rect class="rest" x="90" y="34" width="56" height="11" rx="1"/>
+<rect class="rest" x="90" y="46" width="56" height="11" rx="1"/>
+<rect class="a" x="90" y="58" width="56" height="11" rx="1"/>
+<rect class="rest" x="90" y="70" width="56" height="11" rx="1"/>
+<text x="118" y="102" class="h m">A</text>
+<rect class="box" x="171" y="31" width="62" height="53" rx="3"/>
+<rect class="rest" x="174" y="34" width="56" height="11" rx="1"/>
+<rect class="b" x="174" y="46" width="56" height="11" rx="1"/>
+<rect class="rest" x="174" y="58" width="56" height="11" rx="1"/>
+<rect class="rest" x="174" y="70" width="56" height="11" rx="1"/>
+<text x="202" y="102" class="h m">B</text>
+<rect class="box" x="255" y="31" width="62" height="53" rx="3"/>
+<rect class="rest" x="258" y="34" width="56" height="11" rx="1"/>
+<rect class="rest" x="258" y="46" width="56" height="11" rx="1"/>
+<rect class="rest" x="258" y="58" width="56" height="11" rx="1"/>
+<rect class="b" x="258" y="70" width="56" height="11" rx="1"/>
+<text x="286" y="102" class="h m">B</text>
+<rect class="box" x="3" y="123" width="62" height="53" rx="3"/>
+<rect class="c" x="6" y="126" width="56" height="11" rx="1"/>
+<rect class="rest" x="6" y="138" width="56" height="11" rx="1"/>
+<rect class="rest" x="6" y="150" width="56" height="11" rx="1"/>
+<rect class="rest" x="6" y="162" width="56" height="11" rx="1"/>
+<text x="34" y="194" class="h m">C</text>
+<rect class="box" x="87" y="123" width="62" height="53" rx="3"/>
+<rect class="rest" x="90" y="126" width="56" height="11" rx="1"/>
+<rect class="c" x="90" y="138" width="56" height="11" rx="1"/>
+<rect class="rest" x="90" y="150" width="56" height="11" rx="1"/>
+<rect class="rest" x="90" y="162" width="56" height="11" rx="1"/>
+<text x="118" y="194" class="h m">C</text>
+<rect class="box" x="171" y="123" width="62" height="53" rx="3"/>
+<rect class="rest" x="174" y="126" width="56" height="11" rx="1"/>
+<rect class="rest" x="174" y="138" width="56" height="11" rx="1"/>
+<rect class="d" x="174" y="150" width="56" height="11" rx="1"/>
+<rect class="rest" x="174" y="162" width="56" height="11" rx="1"/>
+<text x="202" y="194" class="h m">D</text>
+<rect class="box" x="255" y="123" width="62" height="53" rx="3"/>
+<rect class="rest" x="258" y="126" width="56" height="11" rx="1"/>
+<rect class="rest" x="258" y="138" width="56" height="11" rx="1"/>
+<rect class="rest" x="258" y="150" width="56" height="11" rx="1"/>
+<rect class="d" x="258" y="162" width="56" height="11" rx="1"/>
+<text x="286" y="194" class="h m">D</text>
+<rect class="box" x="393" y="31" width="62" height="53" rx="3"/>
+<rect class="a" x="396" y="34" width="56" height="11" rx="1"/>
+<rect class="rest" x="396" y="46" width="56" height="11" rx="1"/>
+<rect class="a" x="396" y="58" width="56" height="11" rx="1"/>
+<rect class="rest" x="396" y="70" width="56" height="11" rx="1"/>
+<text x="424" y="102" class="h m">A</text>
+<rect class="box" x="477" y="31" width="62" height="53" rx="3"/>
+<rect class="rest" x="480" y="34" width="56" height="11" rx="1"/>
+<rect class="b" x="480" y="46" width="56" height="11" rx="1"/>
+<rect class="rest" x="480" y="58" width="56" height="11" rx="1"/>
+<rect class="b" x="480" y="70" width="56" height="11" rx="1"/>
+<text x="508" y="102" class="h m">B</text>
+<rect class="box" x="561" y="31" width="62" height="53" rx="3"/>
+<rect class="c" x="564" y="34" width="56" height="11" rx="1"/>
+<rect class="c" x="564" y="46" width="56" height="11" rx="1"/>
+<rect class="rest" x="564" y="58" width="56" height="11" rx="1"/>
+<rect class="rest" x="564" y="70" width="56" height="11" rx="1"/>
+<text x="592" y="102" class="h m">C</text>
+<rect class="box" x="645" y="31" width="62" height="53" rx="3"/>
+<rect class="rest" x="648" y="34" width="56" height="11" rx="1"/>
+<rect class="rest" x="648" y="46" width="56" height="11" rx="1"/>
+<rect class="d" x="648" y="58" width="56" height="11" rx="1"/>
+<rect class="d" x="648" y="70" width="56" height="11" rx="1"/>
+<text x="676" y="102" class="h m">D</text>
+<text x="0" y="232">8 trips, 32 samples hauled, 8 used</text>
+<text x="0" y="250" class="s">and the other 24 are thrown away</text>
+<text x="390" y="138">4 trips, 16 samples hauled, 8 used</text>
+<text x="390" y="156" class="s">and the other 8 are on the floor for the next batch</text>
+</svg>
