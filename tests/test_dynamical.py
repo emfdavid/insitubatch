@@ -92,6 +92,24 @@ def test_batches_carry_the_whole_field_and_crop_to_the_region(irradiance_store) 
     assert rmse(x, target) > 1.0
 
 
+def test_a_range_too_narrow_to_score_is_refused_and_the_named_one_works(irradiance_store) -> None:
+    """Two chunks leave val none, which the run would only discover in ``evaluate``, after
+    training. Three is the control: the window the refusal names drains a non-empty val."""
+    store = obstore_store(irradiance_store)
+    with pytest.raises(ValueError, match="the val split has nothing to draw") as exc:
+        downscaling_dataset(store, batch_size=8, sample_range=(0, 2 * SAMPLE_CHUNK))
+    assert f"[0, {3 * SAMPLE_CHUNK})" in str(exc.value)
+    assert "--sample-range" in str(exc.value), "the refusal names the knob to turn"
+
+    ds = downscaling_dataset(
+        store, batch_size=8, block_chunks=1, sample_range=(0, 3 * SAMPLE_CHUNK)
+    )
+    try:
+        assert sum(len(b.sample_indices) for b in ds.val) > 0
+    finally:
+        ds.close()
+
+
 def test_torch_beats_bilinear(irradiance_store) -> None:
     pytest.importorskip("torch")
     from examples.dynamical.train_torch import train
