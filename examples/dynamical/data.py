@@ -41,6 +41,7 @@ from insitubatch import (
 )
 
 from .._logging import add_log_level, configure_logging
+from .._splits import require_drawable_splits
 
 # dynamical.org's NOAA GFS analysis: hourly global 0.25-degree fields in a public Icechunk
 # repository, read anonymously. `dynamical_catalog.get_store("noaa-gfs-analysis")` returns the
@@ -57,6 +58,10 @@ LABEL = "ghi"  # canonical dataset label (store-independent)
 # meridian -- `region_index` returns wrapping column indices rather than a slice.
 REGION = (35.0, 65.0, -15.0, 25.0)
 COARSEN = 4  # 0.25 degree -> 1 degree on GFS
+
+# Splits are chunk-granular, so the usual (0.8, 0.1, 0.1) rounds val and test to zero chunks on
+# an archive this deep -- a quarter each is the smallest honest split here.
+FRACTIONS = (0.5, 0.25, 0.25)
 
 
 def _gfs_store() -> Store:
@@ -135,16 +140,21 @@ def downscaling_dataset(
     ``var`` names the array in the store; the dataset's label is always ``ghi`` so the model
     code is store-agnostic. ``sample_range`` restricts the split to a finite time window --
     the way to try a deep-chunked archive without committing to all of it, remembering that a
-    range landing mid-chunk still pulls that chunk in whole.
+    range landing mid-chunk still pulls that chunk in whole. A range too narrow to give train
+    and val a chunk each is refused here, naming the one that works.
 
     ``block_chunks`` is the memory knob that matters here: the residency floor is two blocks of
     stored chunks, so on GFS (6.87 GiB a chunk) anything above ``1`` will not fit a workstation.
     """
     opened = open_geometries(store, variables=[var])
     geoms = {LABEL: opened[var]}
-    # Splits are chunk-granular, so the usual (0.8, 0.1, 0.1) rounds val and test to zero
-    # chunks on an archive this deep -- a quarter each is the smallest honest split here.
-    manifest = split_by_chunk(opened[var], fractions=(0.5, 0.25, 0.25), sample_range=sample_range)
+    require_drawable_splits(
+        opened[var],
+        FRACTIONS,
+        knob="--sample-range, or --n-steps for the synthetic store",
+        sample_range=sample_range,
+    )
+    manifest = split_by_chunk(opened[var], fractions=FRACTIONS, sample_range=sample_range)
     return InSituDataset(
         store,
         manifest,
