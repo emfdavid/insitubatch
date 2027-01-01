@@ -1,68 +1,129 @@
 # API reference
 
-The public surface is the top-level `insitubatch` package — **everything in its
-`__all__`**. `InSituDataset` and the framework adapters are re-exported there, so
-import them from the package root (`from insitubatch import InSituDataset, to_torch`),
-not from submodules. The adapters are optional: they import torch / JAX / TF **lazily**,
-only when called, so importing `insitubatch` never pulls a framework in.
+Everything in `insitubatch.__all__`, grouped by what you would use it for. Import from the
+package root (`from insitubatch import InSituDataset, to_torch`), not from submodules.
+Importing `insitubatch` never imports torch, JAX or TensorFlow; the adapters do that when called.
 
-## `insitubatch`
-
-::: insitubatch
-    options:
-      show_root_heading: false
-
-## `InSituDataset`
+## The dataset
 
 ::: insitubatch.InSituDataset
 
-## Debugging
+::: insitubatch.Batch
 
-::: insitubatch.debug
-    options:
-      show_root_heading: false
-      members:
-        - print_debug_info
-        - debug_info
+## Opening a store
 
-## The static report
+::: insitubatch.obstore_store
 
-The entry points are the two `InSituDataset` methods above — `describe()` for the dict,
-`print_summary()` for the rendering. These are the shapes `describe()` returns.
+::: insitubatch.fsspec_store
 
-::: insitubatch.summary
-    options:
-      show_root_heading: false
-      members:
-        - DatasetReport
-        - VariableReport
-        - ConfigReport
-        - MemoryReport
-        - Note
+::: insitubatch.icechunk_store
 
-## The runtime report
+::: insitubatch.arraylake_store
 
-Where `describe()` predicts before a pass, `ds.last_pass` reports after one. It is a
-`PassStats`, and `last_pass.limiting_stage` names the one stage worth going to fix.
+::: insitubatch.close_store
 
-::: insitubatch.runtime
-    options:
-      show_root_heading: false
-      members:
-        - PassStats
-        - StageTimes
-        - Depths
-        - bottleneck
-        - format_pass
+::: insitubatch.ensure_local_dir
+
+::: insitubatch.open_geometries
+
+::: insitubatch.ArrayGeometry
+
+## Splitting
+
+::: insitubatch.split_by_chunk
+
+::: insitubatch.SplitManifest
+
+::: insitubatch.SplitName
+
+::: insitubatch.valid_anchor_range
+
+## Transforms
+
+::: insitubatch.applies
+
+::: insitubatch.StandardScaler
+
+::: insitubatch.ChunkTransform
+
+::: insitubatch.BatchTransform
+
+::: insitubatch.DecodedChunk
+
+::: insitubatch.ChunkRead
 
 ## Framework adapters
 
-::: insitubatch.frameworks
-    options:
-      show_root_heading: false
-      members:
-        - to_torch
-        - as_torch
-        - to_jax
-        - to_tf
-        - as_tf_dataset
+::: insitubatch.to_torch
+
+::: insitubatch.as_torch
+
+::: insitubatch.to_jax
+
+::: insitubatch.to_tf
+
+::: insitubatch.as_tf_dataset
+
+## The report before a pass
+
+[`describe()`](#insitubatch.InSituDataset.describe) returns a `DatasetReport`, and
+[`print_summary()`](#insitubatch.InSituDataset.print_summary) prints it.
+
+::: insitubatch.DatasetReport
+
+::: insitubatch.summary.VariableReport
+
+::: insitubatch.summary.ConfigReport
+
+::: insitubatch.summary.MemoryReport
+
+::: insitubatch.summary.Note
+
+## The report after a pass
+
+`ds.last_pass` is a `PassStats`. [Tuning](tuning.md#which-stage-is-actually-the-bottleneck)
+explains how to read it.
+
+::: insitubatch.PassStats
+
+::: insitubatch.bottleneck
+
+::: insitubatch.StageTimes
+
+::: insitubatch.Depths
+
+::: insitubatch.runtime.format_pass
+
+## Shuffling
+
+`InSituDataset` calls these for you. Use them to inspect or score an order.
+
+::: insitubatch.shuffle_quality
+
+::: insitubatch.DrawOrder
+
+::: insitubatch.block_shuffled_order
+
+::: insitubatch.sequential_order
+
+::: insitubatch.chunk_permutation
+
+## Engine internals
+
+What `InSituDataset` is built from, for driving the engine directly.
+
+::: insitubatch.Scheduler
+
+::: insitubatch.SchedulerConfig
+
+::: insitubatch.ChunkPool
+
+::: insitubatch.StoredChunkRead
+
+::: insitubatch.build_stored_chunk_reads
+
+## Bug reports
+
+::: insitubatch.print_debug_info
+
+::: insitubatch.debug_info

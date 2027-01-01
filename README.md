@@ -42,9 +42,9 @@ in [issues](https://github.com/emfdavid/insitubatch/issues), and the
 governance, and what a change has to carry to land.
 
 📖 **Docs:** <https://emfdavid.github.io/insitubatch/> —
-[Tuning](https://emfdavid.github.io/insitubatch/tuning/) for the chunks↔concurrency↔memory
-model, and [Architecture](https://emfdavid.github.io/insitubatch/architecture/) for how the
-pieces fit together.
+[How it works](https://emfdavid.github.io/insitubatch/how-it-works/) explains the design in pictures,
+and [Tuning](https://emfdavid.github.io/insitubatch/tuning/) helps you choose settings and find out what
+is slow.
 
 ## Install
 
@@ -248,7 +248,7 @@ of themselves and can never revive from cache — **with no exception raised**. 
 transform applies to everything, and a name matching no array raises at construction.
 
 A **reshaping** transform (regrid) must declare `output_inner(geom) -> (inner_shape, dtype)`
-so the cache can size its slot; returning a shape that disagrees with it now raises. Check
+so the cache can size its slot; returning a shape that disagrees with it raises. Check
 both against **one chunk of your real store** before training:
 
 ```bash
@@ -274,53 +274,44 @@ residency from the whole split to a three-block floor.
 ds = InSituDataset(store, manifest, geoms, cache_dir="/mnt/nvme/cache", persist=True)
 ```
 
-What a reader has to know before pointing two jobs at one cache:
+Before you point two jobs at one cache:
 
-- **One writer per `cache_dir`.** The pool holds an advisory `flock` for its lifetime, so a
-  second writer **fails fast** naming the holder's PID and host. There is no such thing as a
-  stale lock — the kernel releases it when the process dies, `SIGKILL` included — so there is
-  no cleanup step, and **deleting the lockfile is actively harmful**: it releases nothing and
-  makes the next two processes lock different inodes.
-- **`readonly_cache=True` for readers.** Any number coexist with the writer, they write
-  nothing, and **a cache miss raises** — which is what makes it a contract ("this cache is
-  complete for what I am about to read") rather than a slow path that silently refetches.
-- **Editing a chunk transform invalidates only the arrays it is scoped to.** The error names
-  them and `reset_stale_cache=True` rebuilds just those; an array with no entries is *cold*,
-  not stale, so adding a variable is not a cache reset.
-- **Install `insitubatch[cache]` if a transform is parameterized by data.** Without
-  cloudpickle the fingerprint hashes a transform's source plus its `repr`, and numpy
-  summarizes any array over 1000 elements — so a re-fitted `StandardScaler` can reopen a cache
-  as a **hit** and serve the previous statistics, with no error. It also takes a `cache_key`
-  you bump per fit.
-- A network `cache_dir`, or a platform without POSIX locking, is **unarbitrated** — both warn
-  at construction.
+- **One writer per `cache_dir`.** A second writer fails at once, naming the process that holds the
+  lock. **Never delete the lockfile**: the kernel releases the lock when that process dies, and
+  deleting the file lets two writers in.
+- **`readonly_cache=True` for readers.** Any number can share a cache. They write nothing, and a
+  missing chunk raises.
+- **Editing a chunk transform invalidates only the arrays it applies to.** The error names them, and
+  `reset_stale_cache=True` rebuilds just those.
+- **Install `insitubatch[cache]` if a transform holds fitted statistics**, or give `StandardScaler` a
+  new `cache_key` on every fit. Otherwise a re-fitted scaler can silently reuse chunks scaled with the
+  old statistics.
+- **Keep it on a local disk.** On a network filesystem or on Windows the lock can't be relied on, and
+  the loader warns.
 
-## How it works, and where it wins
+[Tuning](https://emfdavid.github.io/insitubatch/tuning/#sharing-a-cache_dir-between-processes) has the
+details.
 
-The classic PyTorch `DataLoader` spreads work across worker **processes**, each running a
-synchronous `__getitem__` — so against cloud zarr there is no shared chunk cache (every worker
-re-reads the same chunk), read concurrency reaches no further than one sample, and dask thread
-pools end up nested inside forked workers. `insitubatch` inverts it: one async event loop, one
-concurrency budget, one bounded pool that doubles as the cache.
+## How it works, and when to use it
 
-The payoff is **two-regime**. On a well-chunked store it *matches* a hand-tuned
-xbatcher/worker pool (swept to 32 workers) while running in one process at bounded memory.
-Where the layout is not sample-optimized — fat time chunks, overlapping windows, verification
-grids — it pulls far ahead, because each shared chunk decodes once where a per-sample
-`__getitem__` re-reads it, and the advantage grows with samples per chunk.
+A PyTorch `DataLoader` spreads work across worker **processes**, and each fetches one sample at a
+time. Against a chunked archive, two workers that need the same chunk each fetch and decode it.
+`insitubatch` runs one async event loop in one process, with one pool of decoded chunks that every
+batch shares. [How it works](https://emfdavid.github.io/insitubatch/how-it-works/) explains this in
+pictures.
 
-**Time to first batch is the exception to the two regimes.** There is no worker pool to
-start, no fork, and no store to reopen per worker, so insitubatch is serving batches while a
-worker stack is still coming up — and it wins cold start at *every* chunk size measured,
-including the one where it loses on throughput. That is what makes it usable for inference,
-where a service cannot keep a hot 32-worker pool alive between requests.
+What to expect, from [our benchmarks](https://emfdavid.github.io/insitubatch/benchmarks/) against
+worker pools tuned up to 32 processes:
 
-The **honest boundary** is three things. Shuffling is block-local, not global. At one sample
-per chunk there is nothing to amortize, so a tuned worker pool edges ahead on single-pass
-throughput. And **if the array fits in memory, load it** — reading it whole and indexing it in
-RAM beats any streaming loader, this one included; the benchmark suite measures exactly that
-and calls it the ceiling. What insitubatch buys is bounded memory, not raw speed. Numbers,
-hardware and methodology: [Benchmarks](https://emfdavid.github.io/insitubatch/benchmarks/).
+- **Many samples per chunk:** less work, because each chunk is decoded once, and the difference grows
+  with samples per chunk.
+- **A few samples per chunk:** about the same throughput, in one process with much less memory.
+- **One sample per chunk:** nothing to share, and a tuned worker pool is faster on a single pass.
+- **First batch:** sooner at the chunk sizes we measured, because there are no processes to start.
+
+Use something else if **the array fits in memory** (load it; no streaming loader is faster), if you
+need an exact global shuffle, or if you want small patches from very large fields, which are read
+whole.
 
 ### Platform support
 

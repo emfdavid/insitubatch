@@ -1,17 +1,10 @@
-# Architecture: loaders, parallelism, and prefetch
+# Architecture
 
-This doc contrasts the classic worker-based data loader with insitubatch's
-async-driven engine, then specifies the prefetch pipeline, the sample-geometry contract, and
-how downstream frameworks integrate. For the why behind the project see
+The reference for how the engine is built: where the parallelism lives, the sample-geometry
+contract, prefetch, shuffle, transforms and caching. New to the project? Start with
+[How it works](how-it-works.md), which explains the same design in pictures. Why it is built this
+way, and what was tried first, is in
 [DESIGN.md](https://github.com/emfdavid/insitubatch/blob/main/DESIGN.md).
-
-## The inversion in one line
-
-Classic `DataLoader`: parallelism lives in **`num_workers` OS processes**, each
-running a *synchronous* `__getitem__`. insitubatch: parallelism lives in **one
-async event loop**; batch assembly is the consumer. That move is what unlocks
-read concurrency across a whole batch, a shared chunk cache, bounded memory, and
-prefetch overlap.
 
 ## Classic worker-based loader
 
@@ -43,44 +36,28 @@ Frictions against cloud ndim zarr:
   budget is per-process, multiplied N times against the store.
 - **dask thread pool nested in each worker** — procs × threads oversubscription,
   slow fork startup, fat memory.
-- **The fork-safety tax** — a modern object store (obstore) runs a Rust **tokio**
-  runtime. `fork` (the Linux default for workers) copies only the calling thread
-  and leaves that runtime's threads dead with their locks held, so the *first read*
-  in a forked worker **deadlocks**. Every escape is a cost the process model
-  imposes: `spawn` (relaunch the interpreter per worker), `forkserver` (keep a
-  pristine pre-fork server around), or a stack that rebuilds its loop on a PID
-  change (s3fs/gcsfs) — and even that only if the store is *reopened in the worker*,
-  never inherited across the fork. An obstore handle opened pre-fork deadlocks; a
-  gcsfs one raises `Future attached to a different loop`. We hit both: the obstore
-  `workers` baseline hung under fork, and the gcsfs xbatcher example raised — so
-  fork is off the table for async cloud stores.
-- Note: the worker model *does* prefetch (via `prefetch_factor` — workers run
-  ahead into the IPC result queue). Prefetch is not the differentiator; **how**
-  we prefetch is.
+- **The fork-safety tax** — obstore runs a Rust **tokio** runtime. `fork` copies only the calling
+  thread, so that runtime's other threads are missing in the worker while their locks stay held,
+  and the first read on a store opened before the fork **deadlocks**. A gcsfs store raises
+  `Future attached to a different loop` instead. The ways out are `spawn`, `forkserver`, or a store
+  that rebuilds its loop in the new process, and the store has to be *opened in the worker*.
 
-> **Why this is the argument for the single loop.** Every friction above — no
-> shared cache, per-sample fan-out, thread oversubscription, the
-> fork-safety tax — follows from putting parallelism in OS *processes*.
-> insitubatch drives one in-process event loop (`num_workers=0`): there is no
-> fork, so there is no fork-safety tax, no per-worker runtime to relaunch, and the
-> chunk cache and the obstore runtime are simply shared. The deadlock we hit
-> benchmarking the baseline is a symptom of the very thing we replace.
+The worker model does prefetch: with `prefetch_factor`, workers run ahead into the result queue.
+What differs is where the parallelism lives. insitubatch runs one event loop in one process
+(`num_workers=0`), so there is no fork, and the chunk cache and the obstore runtime are shared.
 
 ### Startup latency — the inference angle
 
-Training amortizes worker spin-up over many epochs, so the start-method tax above
-mostly disappears. **Inference does not**: you typically make a single pass from a
-cold loader, and a long-lived server holding a `DataLoader` open (pinned workers,
-held file handles) is rare. There, time-to-first-batch is dominated by process
-startup. The worker model's best case is `forkserver` with
-`set_forkserver_preload([...])` — heavy imports paid once in the server, forked
-workers skip them. insitubatch's first batch is just the first read: no processes
-to start. The two runnable examples make this concrete and measurable:
+Training spreads worker start-up over many epochs. **Inference does not**: it is typically one pass
+from a cold loader, so the time to first batch includes starting the processes. The worker model's
+best case is `forkserver` with `set_forkserver_preload([...])`, which pays for heavy imports once.
+insitubatch has no processes to start, so its first batch waits only for its reads.
+
+Two runnable examples compare them on the public WeatherBench2 ERA5:
 [`examples/wb2_dataloader.py`](https://github.com/emfdavid/insitubatch/blob/main/examples/wb2_dataloader.py)
-(insitubatch) and
-[`examples/wb2_xbatcher.py`](https://github.com/emfdavid/insitubatch/blob/main/examples/wb2_xbatcher.py)
-(`--compare` prints TTFB across `spawn` / `forkserver` / `forkserver-preload`),
-both on the public WeatherBench2 ERA5.
+and
+[`examples/wb2_xbatcher.py`](https://github.com/emfdavid/insitubatch/blob/main/examples/wb2_xbatcher.py),
+whose `--compare` prints the time to first batch for each start method.
 
 ## insitubatch async-driven pipeline
 
@@ -121,8 +98,8 @@ fetching, the scheduler asks the pool whether it already holds a chunk — a hit
 (cross-epoch, since the pool persists) skips fetch + decode + transform entirely.
 
 Properties: parallelism in the loop (not processes); each stored chunk read once
-and amortized across every sample that touches it; **read concurrency
-(`max_inflight`) and residency (the pool's byte budget) are independent dials**;
+and amortized across every sample that touches it; **read concurrency (`max_inflight`) and residency (the pool's byte budget) are set separately**, though
+a pass can only read the chunks its window admits (see [Prefetch](#prefetch));
 total memory is the budget + the prefetch queue (depth `d`) + the in-flight tiles —
 every term a tunable cap, none scaling with batch size or epoch length.
 
@@ -148,14 +125,11 @@ because any zarr sync call (`open_geometries`, `xr.open_zarr`, user code) touche
 store first. That is the correct owner: the session living on zarr's loop is what keeps
 the store drivable by *any* zarr code.
 
-**insitubatch runs its orchestration on that loop too.** There is no second loop, no
-per-read bridge, and no per-pass thread churn: gcsfs and obstore are both a plain inline
-`await`. What made this possible is that
-[`ChunkTransform.decode_chunk`](https://zarr.readthedocs.io/) (zarr 3.3.0) is
-*synchronous*. The async codec pipeline dispatches to the **loop's default executor**, so
-keeping our own decode pool used to mean claiming that slot — which on a loop we share
-retunes zarr's concurrency process-wide, and breaks it when we shut the pool down. Calling
-a sync decode ourselves means we pass our executor explicitly and never touch the default.
+**insitubatch runs its orchestration on that loop too**, so a gcsfs read and an obstore read are
+both a plain inline `await`. Decode goes to our own thread pool, passed explicitly.
+[`ChunkTransform.decode_chunk`](https://zarr.readthedocs.io/) is synchronous, so we can call it
+there ourselves. Zarr's async codec pipeline would run it on the loop's *default* executor, and
+changing that on a shared loop would change zarr's concurrency for the whole process.
 
 ```mermaid
 flowchart TD
@@ -275,15 +249,11 @@ it, or shut down the decode pool. Each of those is correct on a private loop and
 destructive on a shared one — cancelling the task set raises `CancelledError` inside
 unrelated zarr reads, stopping the loop hangs every later `zarr.core.sync.sync()` call,
 and shutting the shared pool down makes the next scheduler raise *cannot schedule new
-futures after shutdown*. All three were observed while designing this, are pinned by
-`tests/test_loop_ownership.py`, and are why the acceptance gate for sharing a loop is a
-`close()` test rather than a steady-state one.
+futures after shutdown*. `tests/test_loop_ownership.py` pins all three.
 
-Measured: with a consumer-stalled, back-pressured `_drive`, unrelated zarr-sync work
-completes ~5,700 reads during the stall at p50 1.69–1.77 ms, against 1.74–1.80 ms for a
-private per-pass loop — no starvation, no deadlock, and the victim keeps running through
-teardown. Teardown also closes the fsspec session on its own loop (`close_store`), so
-gcsfs's finalizer — which wrongly targets `fsspec.asyn.get_loop()` — becomes a no-op.
+Sharing the loop does not starve it. With the consumer stalled and `_drive` back-pressured,
+unrelated zarr reads on the same loop keep completing at a median of 1.69–1.77 ms. Teardown also
+closes the fsspec session on its own loop (`close_store`).
 
 ## Sample geometry — the axis-role contract
 
@@ -399,14 +369,9 @@ needs is validated today.
 
 ## Prefetch
 
-`source.InSituDataset.__iter__` runs a **background producer thread** that
-assembles batches ahead of the consumer:
-
-- ✅ **Intra-batch concurrency** — a batch's missing chunks are fetched
-  concurrently via the async loop (stored-chunk fan-out under `max_inflight`).
-- ✅ **Inter-batch overlap** — the producer assembles batches N+1..N+`depth`
-  while the caller works on batch N; the consumer just drains a bounded queue. (A
-  demand-driven loop would leave the event loop idle during the compute step.)
+`InSituDataset.__iter__` runs a **background producer thread** that assembles batches ahead of the
+consumer. The chunks a batch needs are fetched concurrently, and the next `depth` batches are
+assembled while your training step works on the current one.
 
 ### Design (producer/consumer pipeline)
 
@@ -441,7 +406,9 @@ flowchart LR
   because a windowed variable's chunk feeds several blocks and is released only at the last
   of them, and a variable chunked finer than the reference grid contributes several chunks
   per anchor chunk. Below the bound a pass deadlocks against its own limit; above it one
-  iteration can claim the whole pool and starve another sharing it.
+  iteration can claim the whole pool and starve another sharing it. It also caps reads in flight when
+  a chunk is one stored object: two blocks of chunks is then `2 × block_chunks` reads, however high
+  `max_inflight` is.
 - **Continuous fetch** — the scheduler keeps `max_inflight` tiles in flight across
   block boundaries, and the bound covers the next block as well as the live set, so it
   admits the next block while the current one drains and block-boundary IO overlaps
@@ -473,59 +440,43 @@ Four things follow, and they are the same fact four times:
 Sizing for concurrent iterations is on the
 [tuning page](tuning.md#several-iterations-at-once-multiply-the-budget).
 
-Same shape as `torchdata.nodes.Prefetcher`, but async-native. This is what turns a
-throughput win into a *GPU-fed* win.
+
 
 ## Trade-offs: chunk size, shuffle window, concurrency, batch size
 
-Four dials shape throughput and memory, and the engine keeps them as independent as possible
-so you can move one without paying on the others. This is the model behind them; for the
-values to actually set, see [Tuning](tuning.md).
+Values to set are in [Tuning](tuning.md). This is the model behind them.
 
 | dial | what it trades | bounded by |
 |---|---|---|
 | **stored-chunk size** (`inner_chunks`, write time) | fetch granularity ↔ per-request overhead | a tile of ~10–50 MB |
-| **read concurrency** (`max_inflight`) | network saturation ↔ in-flight memory | the store's raw-GET knee |
-| **shuffle window** (`block_chunks`) | shuffle quality ↔ resident memory | RAM / cache budget |
+| **read concurrency** (`max_inflight`) | network use ↔ in-flight memory | the store's raw-GET knee, and the window |
+| **shuffle window** (`block_chunks`) | shuffle quality and tolerance of slow reads ↔ resident memory | RAM / cache budget |
 | **batch size** (`batch_size`) | the model's step size | the window's sample pool |
 
-**Chunk size is the amortization lever.** insitu reads each stored chunk once and gathers
-every sample inside it, so the work saved versus a per-sample `__getitem__` grows with
-samples-per-chunk. Fat chunks amortize more; the one-sample-per-chunk (GRIB) end has nothing
-to amortize. Chunk size also sets the memory *unit* — residency is counted in whole outer
-chunks.
-
-**Stored-chunk size decouples concurrency cost from chunk size.** When a chunk is split into
-an inner grid of tiles, a read fetches a *tile*, not the whole chunk, so raising
-`max_inflight` costs tile-sized memory, not chunk-sized. That is why "fat, spatial" is the
-sweet spot and "fat, single inner" is not: with one tile per chunk the two collapse and
-concurrency costs full chunks. The [decoupled scheduler](#insitubatch-async-driven-pipeline)
-is what makes read concurrency and residency independent dials in the first place.
-
-**Batch size is largely orthogonal to IO.** A batch is a vectorized gather from the resident
-window, so batch size sets the step the model sees, not the read pattern — as long as the
-window's pool (`block_chunks × samples-per-chunk`) stays well above it.
+- **Chunk size sets how much there is to share.** Each stored chunk is read once and every sample is
+  gathered from it, so the work saved against a per-sample `__getitem__` grows with samples per
+  chunk. At one sample per chunk there is none. Residency is counted in whole outer chunks.
+- **Splitting a chunk into inner tiles makes concurrency cheap.** A read fetches a *tile*, so raising
+  `max_inflight` costs tile-sized memory. With one tile per chunk it costs whole chunks.
+- **Batch size barely affects IO**, as long as the window's pool (`block_chunks × samples-per-chunk`)
+  stays well above it.
 
 ### Why the block-local shuffle is enough
 
-The shuffle is **approximate, not global**: chunks are permuted each epoch, and within a
-window of `block_chunks` chunks all samples are shuffled together (the [scope
-boundary](#what-this-does-not-do-scope-boundaries) on exact shuffle explains why a global
-shuffle is incompatible with chunk-aligned, low-copy reads). Two things make that converge to
-a full shuffle in practice:
+The shuffle is **approximate, not global**: chunks are permuted each epoch, and all the samples in a
+window of `block_chunks` chunks are shuffled together. Two things make that enough for most training:
 
-1. **Within an epoch**, each batch is a uniform draw from the window's pool of
-   `block_chunks × samples-per-chunk` samples. Keep that pool well above `batch_size` and a
-   single batch is already well-mixed locally.
-2. **Across epochs**, the per-epoch chunk permutation re-randomizes *which* chunks share a
-   window, so any two samples' chunks eventually co-occur. Over a run the set of samples a
-   given sample is ever batched with approaches the whole dataset.
+1. **Within an epoch**, each batch is drawn from a pool of `block_chunks × samples-per-chunk`
+   samples. Keep that well above `batch_size` and each batch is well mixed.
+2. **Across epochs**, a new chunk permutation changes *which* chunks share a window, so a sample
+   meets different neighbours each time.
 
-So even a modest window asymptotes quickly toward a global shuffle over the many epochs
-training actually runs — at memory cost `O(block_chunks)`, not `O(dataset)`.
-[`shuffle_quality`](api.md) scores an emitted order against a perfect global shuffle if you
-want to see it on your own data. (`shuffle=False` swaps in a sequential order — chunks and
-samples in order — for eval / inference / reconstruction.)
+It costs memory proportional to `block_chunks`, not to the dataset.
+[`shuffle_quality`](api.md#insitubatch.shuffle_quality) scores an order against a global shuffle, and
+[How it works](how-it-works.md#plan-the-route-before-sending-a-truck) tabulates it. A loss that
+compares the samples in a batch with each other, as contrastive losses do, needs more care: two
+samples can meet only if their chunks share a window. (`shuffle=False` gives chunks and samples in
+order.)
 
 ### Read-once and sample-once
 
@@ -548,61 +499,6 @@ drawn sample. It is a permutation of every valid anchor, so each sample appears 
 (`anchor = chunk_id·spc + within`; `sample = anchor + offset`; then, per unique read chunk,
 one coalesced write per stored tile into its sub-rectangle of the batch), Python work
 `O(chunks-in-batch × tiles-per-chunk)`, never `O(samples)`.
-
-The figure traces one epoch, archive → batch. Colour tracks the *bytes* — a chunk keeps its
-colour from the archive ① through the resident pool ③; the **read plan** ② in between is
-metadata (tile keys in shuffle-block order, *not* bytes), so the plan (dashed) stays distinct
-from the movement (thick). In stage ④ a batch is a row of colour-coded slices drawn across
-several resident chunks: one chunk feeds many batches yet is **never broken up** — it stays
-whole and reused, which is what read-once buys. (Loaders that pre-shuffle to disk instead
-dissolve the chunk into scattered rows; see the annbatch contrast in
-[DESIGN.md](https://github.com/emfdavid/insitubatch/blob/main/DESIGN.md#what-it-is-by-contrast).)
-
-```mermaid
-flowchart TB
-    subgraph S1["① immutable archive — chunks along the sample axis"]
-        direction LR
-        A0["chunk 0"]:::cA
-        A1["chunk 1"]:::cB
-        A2["chunk 2"]:::cC
-        A3["chunk 3"]:::cD
-    end
-    subgraph S2["② read plan — deduped, shuffle-block order"]
-        direction LR
-        P["what to fetch, in what order · read 2 · 0 · 3 · 1 · … · <i>tile keys — not bytes</i>"]:::plan
-    end
-    subgraph S3["③ ChunkPool — block_chunks tiles resident &amp; intact"]
-        direction LR
-        R2["chunk 2"]:::cC
-        R0["chunk 0"]:::cA
-        R3["chunk 3"]:::cD
-    end
-    subgraph S4["④ windowed anchor draw — each batch interleaves slices from several resident chunks (which stay whole, reused)"]
-        direction TB
-        subgraph B1["batch #1"]
-            direction LR
-            b1a["c2"]:::cC
-            b1b["c0"]:::cA
-            b1c["c3"]:::cD
-        end
-        subgraph B2["batch #2"]
-            direction LR
-            b2a["c0"]:::cA
-            b2b["c3"]:::cD
-            b2c["c2"]:::cC
-        end
-        Bn["… batch #n"]:::batch
-    end
-    S1 -.->|"plan the reads<br/>dedup + draw order"| S2
-    S2 ==>|"scheduler fetches + decodes<br/>one per tile — the movement"| S3
-    S3 -->|"gather by (chunk_id, within)<br/>draw rows"| S4
-    classDef cA fill:#cfe0f7,stroke:#5b7aa6;
-    classDef cB fill:#f7cfd8,stroke:#a65b6e;
-    classDef cC fill:#f7e0cf,stroke:#a6805b;
-    classDef cD fill:#d3f0d8,stroke:#5ba66e;
-    classDef plan fill:#ffffff,stroke:#666,stroke-dasharray:5 3,color:#333;
-    classDef batch fill:#ededed,stroke:#888;
-```
 
 **"Exactly once" means every *valid* anchor.** `order` is built to handle the edges: a **short
 final chunk** emits `within` only up to its real length, and windowed sampling drops anchors
@@ -663,9 +559,8 @@ possible; move later only when it needs the batch, per-sample randomness, or is
 cheaper on-device. A per-sample transform in `__getitem__` (the torch way) redoes
 work for every reused sample — we refuse that by default.
 
-**Free advantage:** parallelism is in one event loop, not worker processes, so
-transforms need **not** be picklable — stateful normalizers, closures, GPU objects
-all work. torch's DataLoader forces picklable transforms across `fork`.
+**Transforms need not be picklable.** They run in this process, so stateful normalizers, closures and
+GPU objects all work.
 
 Runnable side-by-side example:
 [`examples/transforms.py`](https://github.com/emfdavid/insitubatch/blob/main/examples/transforms.py)
@@ -740,12 +635,9 @@ chunk; the fit pass and the apply stage are independent.
 
 !!! warning "A re-fitted scaler needs a `cache_key` (or cloudpickle)"
 
-    Stats large enough for numpy to summarize in `repr` — anything over 1000 elements, so
-    per-gridpoint mean/std — are invisible to the best-effort source fingerprint, and a
-    re-fit reopens a persisted cache as a **hit** carrying the old normalization. Install
-    `insitubatch[cache]`, or pass `StandardScaler(..., cache_key=...)` with a stats version
-    you bump on every fit. See [the fingerprint](#cross-run-persistence). Fitting at the *batch* stage
-    (below) sidesteps this entirely: the cache then holds raw chunks.
+    Without `insitubatch[cache]`, a persisted cache can miss that large statistics changed and serve
+    chunks with the old normalization. See [Tuning](tuning.md#what-a-transform-edit-invalidates).
+    Fitting at the *batch* stage (below) avoids this: the cache then holds raw chunks.
 
 **Alternative: fit at the *batch* stage with community tooling, warming the cache.**
 Standardization is elementwise, so per-chunk and per-batch are identical — which means
@@ -998,15 +890,8 @@ and referenced globals, so a changed closed-over constant invalidates), or a
 best-effort source hash (catches an edited body but not a changed closure/global — it
 warns once so the weaker guarantee is visible).
 
-**The source fallback is blind to large statistics.** It folds a class-based transform's
-`repr` in so instance config still counts, but numpy *summarizes* an array over 1000
-elements in `repr` — `array([0., 1., 2., ..., 1997., 1998., 1999.])` — so two transforms
-carrying different per-gridpoint arrays repr identically and hash the same. Re-fit a
-`StandardScaler` over a `(721, 1440)` grid, reopen a persisted cache without cloudpickle,
-and every chunk revives as a hit, normalized with the *old* statistics: no error, no miss,
-wrong numbers. Install `insitubatch[cache]` (cloudpickle hashes the values), or set
-pass `StandardScaler(..., cache_key="<stats version>")`, whenever a transform's identity
-lives in an array rather than in its source.
+**The source fallback cannot see large statistics**, so a re-fitted scaler can reopen a cache as a
+hit. [Tuning](tuning.md#what-a-transform-edit-invalidates) has the detail and the two remedies.
 
 **The fingerprint is per *array*, over the transforms scoped to it.** `chunk_transforms`
 is one ordered list, but a transform restricted with `applies` contributes only to the
@@ -1057,26 +942,12 @@ isn't working is loud, not silent.
   an explicit `transform.cache_key`; the source-only fallback can miss closure/global
   changes (and would then wrongly serve the old cache as a hit).
 
-**One writer per `cache_dir`.** The pool takes an advisory `flock` on the cache directory
-for its lifetime, so a second *writing* process fails fast — with the holder's PID and host —
-instead of quietly disagreeing with the first. It keys on `cache_dir` being set, not on
-`persist=True`, because ephemeral spill writes the same filenames. Chunk files are written
-under a temp name and `rename`d into place, so a mapping another process already holds keeps
-its inode and its data no matter who re-admits the chunk.
-
-`readonly_cache=True` is the workload this is shaped around — one job warms a cache, several
-score against it. It takes the lock **shared**, so any number coexist; it writes nothing; and
-a cache miss **raises**, naming the array and chunk. That is what makes it a contract — *this
-cache is complete for what I am about to read* — rather than a slow path that silently
-re-fetches whatever the warming run's split or transforms left out.
-
-Two consequences worth stating outright. There is no such thing as a stale `flock` — the
-kernel releases it when the process dies, `SIGKILL` and spot preemption included — so there
-is no cleanup procedure, and **deleting the lockfile is actively harmful**: it releases
-nothing and makes the next two processes lock different inodes. And a network `cache_dir`
-(where `flock` may be emulated per client) or a platform without POSIX locking is
-unarbitrated; both warn at construction, because that is the one configuration where two
-writers can still corrupt each other.
+**One writer per `cache_dir`, or any number of readers.** The pool holds an advisory `flock` on the
+directory for its lifetime, exclusive for a writer and shared under `readonly_cache=True`. It applies
+whenever `cache_dir` is set, because ephemeral spill writes the same filenames. Chunk files are
+written under a temp name and `rename`d into place, so a mapping another process holds keeps its
+inode and its data. The rules, and what to do when you hit the lock, are in
+[Tuning](tuning.md#sharing-a-cache_dir-between-processes).
 
 **Reshaping transforms.** A **reshaping** `chunk_transform` (e.g. `Regrid`, or a dtype
 recast) is a first-class cacheable stage on every backing including the persistent mmap
@@ -1097,9 +968,8 @@ on the roadmap
 insitubatch delivers **tensor batches** and never builds `xr.DataArray`. That decides how it
 plugs into an xarray-native inference framework such as
 [Earth2Studio](https://github.com/NVIDIA/earth2studio): **around the models, not inside their
-xarray loop.** A raw `ObjectStore(obstore)` store-swap in such a framework's ARCO source buys
-*faster bytes* — but that is an **obstore** win, not ours. insitubatch earns its place for
-batched training / fine-tuning / hindcast scoring: read the ARCO/zarr store → DLPack →
+xarray loop.** Inside that loop, swapping the store for an obstore one already gives faster reads
+without insitubatch. insitubatch fits batched training, fine-tuning and hindcast scoring: read the ARCO/zarr store → DLPack →
 `(torch.Tensor, coords)` and drive the model directly (the `coords` we supply is a light
 `OrderedDict` of coordinate arrays — metadata, not the xarray machinery), instead of routing
 every `(time, variable)` through the framework's per-request xarray `DataSource`. What that
@@ -1120,8 +990,7 @@ A reference integration — an Earth2Studio `DataSource` backed by `InSituDatase
 
 ## What this does NOT do (scope boundaries)
 
-These are deliberate current boundaries — the design is honest about them rather than
-pretending to be a general compute graph.
+These are deliberate boundaries.
 
 - **`chunk_transform` sees ONE variable and ONE chunk.** It cannot combine
   variables. So `windspeed = sqrt(U10² + V10²)` is **not** a chunk transform.

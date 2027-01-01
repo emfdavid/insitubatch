@@ -68,6 +68,7 @@ class DrawOrder:
 
     @property
     def n_blocks(self) -> int:
+        """How many shuffle-blocks the order is divided into."""
         return max(int(len(self.bounds)) - 1, 0)
 
     def block(self, index: int) -> tuple[int, int]:

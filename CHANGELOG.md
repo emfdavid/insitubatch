@@ -6,6 +6,12 @@
   figures. The docs navigation is now grouped into sections. `python -m bench.tail_latency`
   reproduces the page's measurement of what a few slow reads cost.
 
+- **Docs pass over the other pages. Resolves #47.** Tuning now starts from how fast you need to be,
+  and says when a wider `block_chunks` helps throughput: when a few reads are slow. It also documents
+  that a pass reads at most two windows of chunks at once, which caps reads on stores with one sample
+  per chunk, and that `decode_threads` can be set through `ds.scheduler_config`. Architecture is
+  shorter and is reference only. The API page lists every public name once, and a test keeps it so.
+
 - **`as_tf_dataset` did not work with a `batch_transform` that changes the batch. Resolves #55.**
   It declared the batch's shape to TensorFlow without running the transforms. Cropping, or adding
   or dropping a variable, failed on the first batch. A changed dtype was worse: TensorFlow cast it

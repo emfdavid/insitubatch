@@ -52,8 +52,8 @@ def one_fiber_per_chunk_store(tmp_path) -> str:
 
 def test_multi_plate_geometry_streams_a_full_epoch(one_fiber_per_chunk_store, run_by) -> None:
     # The example's own default batch_size (64) over one-fiber chunks: this is the shipped
-    # multi-plate configuration, and it used to wedge -- 64 samples span four 16-chunk
-    # shuffle-blocks against a two-block residency floor, so no batch was ever delivered.
+    # multi-plate configuration. 64 samples would span four 16-chunk shuffle-blocks against a
+    # two-block residency floor, so it only streams because the block is widened to a batch.
     ds = reconstruct_dataset(obstore_store(one_fiber_per_chunk_store), batch_size=64)
     ds.set_epoch(0)
     geom = open_geometries(obstore_store(one_fiber_per_chunk_store), variables=[FLUX_VAR])[FLUX_VAR]

@@ -110,8 +110,9 @@ Each has its own limit, so you can raise one without paying for the others.
   while your training step is busy.
 
 A fourth limit needs no setting. A chunk needs a **permit** before it is fetched, and gives it back
-when the last batch that uses it is done. The loader works out how many permits a pass needs. That
-stops the trucks from filling the floor with pallets nobody has ordered yet.
+when the last batch that uses it is done. The loader works out how many permits a pass needs. That stops
+the trucks from filling the floor with pallets nobody has ordered yet. It also means that with one
+sample per chunk, and each chunk a single object, at most `2 × block_chunks` reads run at once.
 
 ## Unpack, then pick
 

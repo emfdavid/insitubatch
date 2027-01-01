@@ -35,6 +35,14 @@ with one async loop, so its edge grows with samples-per-chunk.
     (`num_workers` swept to 32 = vCPUs); insitu is swept over `block_chunks` — so neither
     side is under-tuned.
 
+    The field size comes from the
+    [commands that built the stores](https://github.com/emfdavid/insitubatch/blob/main/bench/benchmark_plan.md#make-the-datasets),
+    and the results fit it: at `721×1440`, the fastest `c1` rate below would need about three times
+    the network the machine has. One table differs. The ~830 MB chunks in
+    [the acceptance gate](#the-acceptance-gate-that-justified-the-rewrite-exp_c-c6id8xlarge) are 200
+    fields of `721×1440`. The public `era5_c*` stores on GCS are also `721×1440`, so don't compare
+    their MB/s with this page.
+
 ## The comparison set
 
 | Engine | What it is | Role |

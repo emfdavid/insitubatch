@@ -51,6 +51,9 @@ nav:
       - AWS ops runbook: https://github.com/emfdavid/insitubatch/blob/main/bench/ops_aws.md
       - GCP ops runbook: https://github.com/emfdavid/insitubatch/blob/main/bench/ops_gcp.md
 
+hooks:
+  - mkdocs_hooks.py
+
 extra_css:
   - stylesheets/figures.css
 
@@ -62,6 +65,8 @@ plugins:
           paths: [src]
           options:
             show_root_heading: true
+            show_root_full_path: false
+            heading_level: 3
             show_source: false
             docstring_style: google
             members_order: source

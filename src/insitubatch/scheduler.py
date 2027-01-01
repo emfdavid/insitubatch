@@ -106,7 +106,7 @@ def decode_pool(workers: int | None = None) -> ThreadPoolExecutor:
     mean anything, so closing it left zarr's own ``run_in_executor(None, ...)`` raising
     ``cannot schedule new futures after shutdown`` for the rest of the process.
 
-    We no longer touch the loop's default executor at all (see :meth:`Scheduler._one`), and
+    We do not touch the loop's default executor (see :meth:`Scheduler._one`), and
     this pool outlives every scheduler, so neither failure is reachable.
 
     ``workers`` sizes it on **first** use only; later callers get the existing pool and are
@@ -780,14 +780,12 @@ class Scheduler:
                         self.bad_chunks.append(read)
                         tile = np.full(ctx.chunk_shape, _bad_fill(ctx), dtype=ctx.dtype)
                     try:
-                        # Delivery used to be a second executor hop, because it was a memcpy
-                        # into the assembled slot. On the tiled path it is now a dict
-                        # assignment and a counter, so the hop is deleted rather than fused
-                        # -- and the decoded tile stops living in this frame across it,
-                        # which is what made tile residency scale with `max_inflight` (an IO
-                        # dial) instead of with the pool doing the work.
+                        # On the tiled path delivery is a dict assignment and a counter, so
+                        # it runs inline. The decoded tile therefore never waits in this
+                        # frame for an executor, and tile residency follows the pool rather
+                        # than `max_inflight` (an IO dial).
                         #
-                        # It stays a hop when the pool assembles, because delivering the
+                        # It is an executor hop when the pool assembles, because delivering the
                         # LAST tile then also runs the assembly memcpy, the user
                         # `chunk_transform` and the mmap write-back (`ChunkPool._advance`).
                         # This loop is zarr's, shared with the whole process: running user
