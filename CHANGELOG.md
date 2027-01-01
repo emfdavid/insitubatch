@@ -31,6 +31,9 @@
   - `astronomy` caps `virtualizarr<2.8`, whose rewritten FITS parser refuses binary tables and
     drops the `reader_options` the Hubble build uses.
 
+- **Free-threaded testing moves from Python 3.13t to 3.14t.** zarr 3.4 and later depend on msgspec, which
+  does not build on 3.13t, so a free-threaded 3.13 user must stay on zarr 3.3.
+
 - **Removed the `gpu` extra.** It installed cupy and kvikio, which nothing in the package
   imports, and its CUDA 12 bindings cannot be installed alongside torch 2.11 or later. It comes
   back with the GPU decode path that would use it.

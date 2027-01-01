@@ -328,9 +328,9 @@ hardware and methodology: [Benchmarks](https://emfdavid.github.io/insitubatch/be
 *Untested* is not *unsupported*: there is no evidence either way. Reports — or a CI job — are
 welcome.
 
-The engine is validated **free-threading-correct** on 3.13t, which is a correctness and
+The engine is validated **free-threading-correct** on 3.14t, which is a correctness and
 future-proofing claim, not a speedup: fetch, decode and gather all release the GIL already,
-so 3.13t runs at the same speed as the GIL build.
+so the free-threaded build runs at the same speed as the GIL build.
 
 ## Contributing
 
