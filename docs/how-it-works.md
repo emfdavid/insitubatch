@@ -153,14 +153,15 @@ throughput. So `block_chunks` can be a speed setting as well as a shuffle settin
 reads are your problem. If the processor is already busy decoding, a wider window just holds more
 memory.
 
-## Where is the work piling up?
+## Why is the customer waiting?
 
-When the customer is waiting, the batch queue is empty. That is the same symptom for every cause,
-and the causes want opposite fixes. Look at where the work is piling up instead.
+When the loader falls behind, your training step always sees the same thing: no batch is ready. But
+there are several possible reasons, and a fix for one does nothing for another. What tells them apart
+is where the work is stuck.
 
 <figure class="fig" markdown="0">
---8<-- "docs/figures/hiw_queues.svg"
-<figcaption>Each row is an answer <code>limiting_stage</code> can give, and a simplified view of what is busy when it does. Only the first is good news.</figcaption>
+--8<-- "docs/figures/hiw_waiting.svg"
+<figcaption>Five pictures of the same warehouse. The outlined stage is where things are stuck, and the word on the right is what the loader calls it. In the first, the customer is the slow one, which is what you want.</figcaption>
 </figure>
 
 You don't have to work this out from counters. After a pass, the loader tells you:

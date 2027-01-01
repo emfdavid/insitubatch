@@ -1,0 +1,184 @@
+<svg viewBox="0 0 720 520" role="img" aria-label="Five pictures of the same warehouse, each stuck in a different place. 1, consumer: packed orders are stacked up and the customer is busy. In the rest the customer is waiting and no orders are packed. 2, store: the trucks are out and not back. 3, decode: pallets have arrived but are still sealed. 4, gather: pallets are open but nothing has been picked. 5, residency: the floor is full, so the next truck cannot leave.">
+<text x="0" y="14" class="h">Warehouse</text>
+<text x="108" y="14" class="h">On the road</text>
+<text x="296" y="14" class="h">The floor</text>
+<text x="484" y="14" class="h">Packed orders</text>
+<text x="602" y="14" class="h">Customer</text>
+<text x="0" y="46" class="h">1. Orders are waiting for the customer</text>
+<text x="720" y="46" class="s e">consumer</text>
+<rect class="box" x="0" y="56" width="70" height="44" rx="3"/>
+<rect class="box" x="108" y="56" width="150" height="44" rx="3"/>
+<rect class="box" x="296" y="56" width="150" height="44" rx="3"/>
+<rect class="good" x="484" y="56" width="80" height="44" rx="3"/>
+<rect class="box" x="602" y="56" width="118" height="44" rx="3"/>
+<path class="line" d="M75 78L95 78"/><path class="tip" d="M103 78L95 82L95 74Z"/>
+<path class="line" d="M263 78L283 78"/><path class="tip" d="M291 78L283 82L283 74Z"/>
+<path class="line" d="M451 78L471 78"/><path class="tip" d="M479 78L471 82L471 74Z"/>
+<path class="line" d="M569 78L589 78"/><path class="tip" d="M597 78L589 82L589 74Z"/>
+<rect class="rest" x="4" y="64" width="30" height="28" rx="1"/>
+<rect class="box" x="4" y="64" width="30" height="28" rx="1"/>
+<path class="line" d="M4 64L34 92M34 64L4 92"/>
+<rect class="rest" x="36" y="64" width="30" height="28" rx="1"/>
+<rect class="box" x="36" y="64" width="30" height="28" rx="1"/>
+<path class="line" d="M36 64L66 92M66 64L36 92"/>
+<rect class="box" x="305" y="64" width="30" height="28" rx="1"/>
+<rect class="a" x="308" y="67" width="24" height="6" rx="1"/>
+<rect class="a" x="308" y="74.7" width="24" height="6" rx="1"/>
+<rect class="a" x="308" y="82.4" width="24" height="6" rx="1"/>
+<rect class="box" x="339" y="64" width="30" height="28" rx="1"/>
+<rect class="b" x="342" y="67" width="24" height="6" rx="1"/>
+<rect class="b" x="342" y="74.7" width="24" height="6" rx="1"/>
+<rect class="b" x="342" y="82.4" width="24" height="6" rx="1"/>
+<rect class="box" x="373" y="64" width="30" height="28" rx="1"/>
+<rect class="c" x="376" y="67" width="24" height="6" rx="1"/>
+<rect class="c" x="376" y="74.7" width="24" height="6" rx="1"/>
+<rect class="c" x="376" y="82.4" width="24" height="6" rx="1"/>
+<rect class="box" x="492" y="62" width="64" height="13" rx="1"/>
+<rect class="a" x="495" y="65" width="12" height="7" rx="1"/>
+<rect class="c" x="510" y="65" width="12" height="7" rx="1"/>
+<rect class="b" x="525" y="65" width="12" height="7" rx="1"/>
+<rect class="d" x="540" y="65" width="12" height="7" rx="1"/>
+<rect class="box" x="492" y="80" width="64" height="13" rx="1"/>
+<rect class="a" x="495" y="83" width="12" height="7" rx="1"/>
+<rect class="c" x="510" y="83" width="12" height="7" rx="1"/>
+<rect class="b" x="525" y="83" width="12" height="7" rx="1"/>
+<rect class="d" x="540" y="83" width="12" height="7" rx="1"/>
+<text x="661" y="83" class="m">busy training</text>
+<text x="484" y="116" class="s">stacked up, ready to go</text>
+<text x="0" y="144" class="h">2. Everyone is waiting for the trucks</text>
+<text x="720" y="144" class="s e">store</text>
+<rect class="box" x="0" y="154" width="70" height="44" rx="3"/>
+<rect class="bad" x="108" y="154" width="150" height="44" rx="3"/>
+<rect class="box" x="296" y="154" width="150" height="44" rx="3"/>
+<rect class="box" x="484" y="154" width="80" height="44" rx="3"/>
+<rect class="box" x="602" y="154" width="118" height="44" rx="3"/>
+<path class="line" d="M75 176L95 176"/><path class="tip" d="M103 176L95 180L95 172Z"/>
+<path class="line" d="M263 176L283 176"/><path class="tip" d="M291 176L283 180L283 172Z"/>
+<path class="line" d="M451 176L471 176"/><path class="tip" d="M479 176L471 180L471 172Z"/>
+<path class="line" d="M569 176L589 176"/><path class="tip" d="M597 176L589 180L589 172Z"/>
+<rect class="rest" x="4" y="162" width="30" height="28" rx="1"/>
+<rect class="box" x="4" y="162" width="30" height="28" rx="1"/>
+<path class="line" d="M4 162L34 190M34 162L4 190"/>
+<rect class="rest" x="36" y="162" width="30" height="28" rx="1"/>
+<rect class="box" x="36" y="162" width="30" height="28" rx="1"/>
+<path class="line" d="M36 162L66 190M66 162L36 190"/>
+<rect class="box" x="120" y="167" width="26" height="15" rx="1"/>
+<rect class="box" x="147" y="172" width="9" height="10" rx="1"/>
+<circle class="tip" cx="127" cy="185" r="3"/>
+<circle class="tip" cx="149" cy="185" r="3"/>
+<rect class="rest" x="123" y="170" width="20" height="9" rx="1"/>
+<rect class="box" x="165" y="167" width="26" height="15" rx="1"/>
+<rect class="box" x="192" y="172" width="9" height="10" rx="1"/>
+<circle class="tip" cx="172" cy="185" r="3"/>
+<circle class="tip" cx="194" cy="185" r="3"/>
+<rect class="rest" x="168" y="170" width="20" height="9" rx="1"/>
+<rect class="box" x="210" y="167" width="26" height="15" rx="1"/>
+<rect class="box" x="237" y="172" width="9" height="10" rx="1"/>
+<circle class="tip" cx="217" cy="185" r="3"/>
+<circle class="tip" cx="239" cy="185" r="3"/>
+<rect class="rest" x="213" y="170" width="20" height="9" rx="1"/>
+<text x="524" y="181" class="s m">none</text>
+<text x="661" y="181" class="m h">waiting</text>
+<text x="108" y="214" class="s">out, and not back yet</text>
+<text x="0" y="242" class="h">3. Pallets have arrived, but are still sealed</text>
+<text x="720" y="242" class="s e">decode</text>
+<rect class="box" x="0" y="252" width="70" height="44" rx="3"/>
+<rect class="box" x="108" y="252" width="150" height="44" rx="3"/>
+<rect class="bad" x="296" y="252" width="150" height="44" rx="3"/>
+<rect class="box" x="484" y="252" width="80" height="44" rx="3"/>
+<rect class="box" x="602" y="252" width="118" height="44" rx="3"/>
+<path class="line" d="M75 274L95 274"/><path class="tip" d="M103 274L95 278L95 270Z"/>
+<path class="line" d="M263 274L283 274"/><path class="tip" d="M291 274L283 278L283 270Z"/>
+<path class="line" d="M451 274L471 274"/><path class="tip" d="M479 274L471 278L471 270Z"/>
+<path class="line" d="M569 274L589 274"/><path class="tip" d="M597 274L589 278L589 270Z"/>
+<rect class="rest" x="4" y="260" width="30" height="28" rx="1"/>
+<rect class="box" x="4" y="260" width="30" height="28" rx="1"/>
+<path class="line" d="M4 260L34 288M34 260L4 288"/>
+<rect class="rest" x="36" y="260" width="30" height="28" rx="1"/>
+<rect class="box" x="36" y="260" width="30" height="28" rx="1"/>
+<path class="line" d="M36 260L66 288M66 260L36 288"/>
+<rect class="rest" x="305" y="260" width="30" height="28" rx="1"/>
+<rect class="box" x="305" y="260" width="30" height="28" rx="1"/>
+<path class="line" d="M305 260L335 288M335 260L305 288"/>
+<rect class="rest" x="339" y="260" width="30" height="28" rx="1"/>
+<rect class="box" x="339" y="260" width="30" height="28" rx="1"/>
+<path class="line" d="M339 260L369 288M369 260L339 288"/>
+<rect class="rest" x="373" y="260" width="30" height="28" rx="1"/>
+<rect class="box" x="373" y="260" width="30" height="28" rx="1"/>
+<path class="line" d="M373 260L403 288M403 260L373 288"/>
+<text x="524" y="279" class="s m">none</text>
+<text x="661" y="279" class="m h">waiting</text>
+<text x="296" y="312" class="s">waiting to be unpacked</text>
+<text x="0" y="340" class="h">4. Pallets are open, but no orders are packed</text>
+<text x="720" y="340" class="s e">gather</text>
+<rect class="box" x="0" y="350" width="70" height="44" rx="3"/>
+<rect class="box" x="108" y="350" width="150" height="44" rx="3"/>
+<rect class="bad" x="296" y="350" width="150" height="44" rx="3"/>
+<rect class="box" x="484" y="350" width="80" height="44" rx="3"/>
+<rect class="box" x="602" y="350" width="118" height="44" rx="3"/>
+<path class="line" d="M75 372L95 372"/><path class="tip" d="M103 372L95 376L95 368Z"/>
+<path class="line" d="M263 372L283 372"/><path class="tip" d="M291 372L283 376L283 368Z"/>
+<path class="line" d="M451 372L471 372"/><path class="tip" d="M479 372L471 376L471 368Z"/>
+<path class="line" d="M569 372L589 372"/><path class="tip" d="M597 372L589 376L589 368Z"/>
+<rect class="rest" x="4" y="358" width="30" height="28" rx="1"/>
+<rect class="box" x="4" y="358" width="30" height="28" rx="1"/>
+<path class="line" d="M4 358L34 386M34 358L4 386"/>
+<rect class="rest" x="36" y="358" width="30" height="28" rx="1"/>
+<rect class="box" x="36" y="358" width="30" height="28" rx="1"/>
+<path class="line" d="M36 358L66 386M66 358L36 386"/>
+<rect class="box" x="305" y="358" width="30" height="28" rx="1"/>
+<rect class="a" x="308" y="361" width="24" height="6" rx="1"/>
+<rect class="a" x="308" y="368.7" width="24" height="6" rx="1"/>
+<rect class="a" x="308" y="376.4" width="24" height="6" rx="1"/>
+<rect class="box" x="339" y="358" width="30" height="28" rx="1"/>
+<rect class="b" x="342" y="361" width="24" height="6" rx="1"/>
+<rect class="b" x="342" y="368.7" width="24" height="6" rx="1"/>
+<rect class="b" x="342" y="376.4" width="24" height="6" rx="1"/>
+<rect class="box" x="373" y="358" width="30" height="28" rx="1"/>
+<rect class="c" x="376" y="361" width="24" height="6" rx="1"/>
+<rect class="c" x="376" y="368.7" width="24" height="6" rx="1"/>
+<rect class="c" x="376" y="376.4" width="24" height="6" rx="1"/>
+<text x="524" y="377" class="s m">none</text>
+<text x="661" y="377" class="m h">waiting</text>
+<text x="296" y="410" class="s">waiting to be picked from</text>
+<text x="0" y="438" class="h">5. The floor is full, so the next truck can't leave</text>
+<text x="720" y="438" class="s e">residency</text>
+<rect class="box" x="0" y="448" width="70" height="44" rx="3"/>
+<rect class="box" x="108" y="448" width="150" height="44" rx="3"/>
+<rect class="bad" x="296" y="448" width="150" height="44" rx="3"/>
+<rect class="box" x="484" y="448" width="80" height="44" rx="3"/>
+<rect class="box" x="602" y="448" width="118" height="44" rx="3"/>
+<path class="line" d="M75 470L95 470"/><path class="tip" d="M103 470L95 474L95 466Z"/>
+<path class="line" d="M263 470L283 470"/><path class="tip" d="M291 470L283 474L283 466Z"/>
+<path class="line" d="M451 470L471 470"/><path class="tip" d="M479 470L471 474L471 466Z"/>
+<path class="line" d="M569 470L589 470"/><path class="tip" d="M597 470L589 474L589 466Z"/>
+<rect class="rest" x="4" y="456" width="30" height="28" rx="1"/>
+<rect class="box" x="4" y="456" width="30" height="28" rx="1"/>
+<path class="line" d="M4 456L34 484M34 456L4 484"/>
+<rect class="rest" x="36" y="456" width="30" height="28" rx="1"/>
+<rect class="box" x="36" y="456" width="30" height="28" rx="1"/>
+<path class="line" d="M36 456L66 484M66 456L36 484"/>
+<rect class="off" x="120" y="461" width="26" height="15" rx="1"/>
+<rect class="off" x="147" y="466" width="9" height="10" rx="1"/>
+<circle class="tip" cx="127" cy="479" r="3"/>
+<circle class="tip" cx="149" cy="479" r="3"/>
+<rect class="box" x="305" y="456" width="30" height="28" rx="1"/>
+<rect class="a" x="308" y="459" width="24" height="6" rx="1"/>
+<rect class="a" x="308" y="466.7" width="24" height="6" rx="1"/>
+<rect class="a" x="308" y="474.4" width="24" height="6" rx="1"/>
+<rect class="box" x="339" y="456" width="30" height="28" rx="1"/>
+<rect class="b" x="342" y="459" width="24" height="6" rx="1"/>
+<rect class="b" x="342" y="466.7" width="24" height="6" rx="1"/>
+<rect class="b" x="342" y="474.4" width="24" height="6" rx="1"/>
+<rect class="box" x="373" y="456" width="30" height="28" rx="1"/>
+<rect class="c" x="376" y="459" width="24" height="6" rx="1"/>
+<rect class="c" x="376" y="466.7" width="24" height="6" rx="1"/>
+<rect class="c" x="376" y="474.4" width="24" height="6" rx="1"/>
+<rect class="box" x="407" y="456" width="30" height="28" rx="1"/>
+<rect class="d" x="410" y="459" width="24" height="6" rx="1"/>
+<rect class="d" x="410" y="466.7" width="24" height="6" rx="1"/>
+<rect class="d" x="410" y="474.4" width="24" height="6" rx="1"/>
+<text x="524" y="475" class="s m">none</text>
+<text x="661" y="475" class="m h">waiting</text>
+<text x="296" y="508" class="s">no space for the next pallet</text>
+</svg>
