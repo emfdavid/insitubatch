@@ -1,0 +1,61 @@
+<svg viewBox="0 0 720 250" role="img" aria-label="Where work piles up for each verdict. consumer: the batch queue is full. store: reads are outstanding. decode: tiles are on the decode pool. gather: batches are being assembled. residency: nothing is outstanding anywhere, because there is no room to admit a chunk.">
+<text x="170" y="14" class="h">Reads out</text>
+<text x="300" y="14" class="h">Decoding</text>
+<text x="430" y="14" class="h">Assembling</text>
+<text x="560" y="14" class="h">Batch queue</text>
+<text x="0" y="43" class="h">consumer</text>
+<text x="0" y="59" class="s">The loader is ahead</text>
+<rect class="off" x="170" y="34" width="27" height="20" rx="2"/>
+<rect class="off" x="202" y="34" width="27" height="20" rx="2"/>
+<rect class="off" x="234" y="34" width="27" height="20" rx="2"/>
+<rect class="off" x="300" y="34" width="27" height="20" rx="2"/>
+<rect class="off" x="332" y="34" width="27" height="20" rx="2"/>
+<rect class="off" x="364" y="34" width="27" height="20" rx="2"/>
+<rect class="off" x="430" y="34" width="27" height="20" rx="2"/>
+<rect class="off" x="462" y="34" width="27" height="20" rx="2"/>
+<rect class="off" x="494" y="34" width="27" height="20" rx="2"/>
+<rect class="c" x="560" y="34" width="43" height="20" rx="2"/>
+<rect class="c" x="608" y="34" width="43" height="20" rx="2"/>
+<text x="0" y="87" class="h">store</text>
+<text x="0" y="103" class="s">Waiting on reads</text>
+<rect class="b" x="170" y="78" width="27" height="20" rx="2"/>
+<rect class="b" x="202" y="78" width="27" height="20" rx="2"/>
+<rect class="b" x="234" y="78" width="27" height="20" rx="2"/>
+<rect class="off" x="300" y="78" width="27" height="20" rx="2"/>
+<rect class="off" x="332" y="78" width="27" height="20" rx="2"/>
+<rect class="off" x="364" y="78" width="27" height="20" rx="2"/>
+<rect class="off" x="430" y="78" width="27" height="20" rx="2"/>
+<rect class="off" x="462" y="78" width="27" height="20" rx="2"/>
+<rect class="off" x="494" y="78" width="27" height="20" rx="2"/>
+<rect class="off" x="560" y="78" width="43" height="20" rx="2"/>
+<rect class="off" x="608" y="78" width="43" height="20" rx="2"/>
+<text x="0" y="131" class="h">decode</text>
+<text x="0" y="147" class="s">Waiting on unpacking</text>
+<rect class="off" x="170" y="122" width="27" height="20" rx="2"/>
+<rect class="off" x="202" y="122" width="27" height="20" rx="2"/>
+<rect class="off" x="234" y="122" width="27" height="20" rx="2"/>
+<rect class="b" x="300" y="122" width="27" height="20" rx="2"/>
+<rect class="b" x="332" y="122" width="27" height="20" rx="2"/>
+<rect class="b" x="364" y="122" width="27" height="20" rx="2"/>
+<rect class="off" x="430" y="122" width="27" height="20" rx="2"/>
+<rect class="off" x="462" y="122" width="27" height="20" rx="2"/>
+<rect class="off" x="494" y="122" width="27" height="20" rx="2"/>
+<rect class="off" x="560" y="122" width="43" height="20" rx="2"/>
+<rect class="off" x="608" y="122" width="43" height="20" rx="2"/>
+<text x="0" y="175" class="h">gather</text>
+<text x="0" y="191" class="s">Waiting on picking</text>
+<rect class="off" x="170" y="166" width="27" height="20" rx="2"/>
+<rect class="off" x="202" y="166" width="27" height="20" rx="2"/>
+<rect class="off" x="234" y="166" width="27" height="20" rx="2"/>
+<rect class="off" x="300" y="166" width="27" height="20" rx="2"/>
+<rect class="off" x="332" y="166" width="27" height="20" rx="2"/>
+<rect class="off" x="364" y="166" width="27" height="20" rx="2"/>
+<rect class="b" x="430" y="166" width="27" height="20" rx="2"/>
+<rect class="b" x="462" y="166" width="27" height="20" rx="2"/>
+<rect class="b" x="494" y="166" width="27" height="20" rx="2"/>
+<rect class="off" x="560" y="166" width="43" height="20" rx="2"/>
+<rect class="off" x="608" y="166" width="43" height="20" rx="2"/>
+<text x="0" y="219" class="h">residency</text>
+<text x="0" y="235" class="s">No room on the floor</text>
+<text x="170" y="225">Nothing is moving. The floor is full, so no chunk can be let in.</text>
+</svg>
