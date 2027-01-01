@@ -149,9 +149,11 @@ missed by anyone who has not installed them — and formatting is the one CI fai
 tells you nothing about your change.
 
 **Tests that read a live cloud store** are marked `remote` and skipped unless you pass
-`--remote`. A run that skips them is a complete run: CI does not pass the flag either,
-because a public bucket going away must not turn into a red build for a contributor who
-changed nothing.
+`--remote`. A run that skips them is a complete run: the main CI does not pass the flag
+either, because a public bucket going away must not turn into a red build for a contributor
+who changed nothing. The `latest-deps` workflow runs them weekly and opens an issue if they
+fail. It also runs on pull requests that change `pyproject.toml`, `store.py` or an example's
+`data.py`.
 
 **One framework per environment.** This is the single most common way a new contributor's
 run breaks, and it is not an insitubatch limitation. torch, JAX and TensorFlow cannot

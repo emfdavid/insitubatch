@@ -39,8 +39,9 @@
   back with the GPU decode path that would use it.
 
 - **A weekly CI job installs the latest release of every dependency, as `pip install` does, and
-  runs the `remote` tests against live public stores (#100).** The rest of CI installs from
-  `uv.lock`, so neither an upstream release nor a moved bucket could fail it.
+  runs the `remote` tests against live public stores, opening an issue if it fails (#100).**
+  The rest of CI installs from `uv.lock`, so neither an upstream release nor a moved bucket
+  could fail it.
 
 - **`examples/README.md` misspelled the main class as `InsituDataset` and called `microscopy/`
   "the cross-domain companion" when there are three cross-domain examples (#24).** Both were in
