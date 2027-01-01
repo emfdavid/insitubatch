@@ -43,6 +43,11 @@ MIN_GATHER_RUN_BYTES = 1024
 # One geometry, so it is a rule of thumb for the estimated row -- not a per-dataset model.
 ALLOCATOR_RETENTION = 1.25
 
+# With one stored chunk per outer chunk, every read in flight costs a whole chunk. That is worth
+# a note only when those reads are a real share of memory: below a quarter of the residency
+# budget, splitting the chunks would mean rewriting the store to save little (#96).
+MATERIAL_INFLIGHT = 0.25
+
 
 class VariableReport(TypedDict):
     """One variable's geometry, and the per-chunk bytes derived from it."""
@@ -110,7 +115,10 @@ class ConfigReport(TypedDict):
 
 
 class Note(TypedDict):
-    """One finding. ``severity`` separates "this will hurt" from "worth knowing"."""
+    """One finding. ``severity`` separates "this will hurt" from "worth knowing".
+
+    ``subject`` names every variable the finding applies to, joined by ``", "``.
+    """
 
     code: str
     severity: Literal["warn", "note"]
@@ -314,7 +322,9 @@ def drawable_samples(geoms: dict[str, ArrayGeometry], manifest: SplitManifest) -
 def _notes(variables: dict[str, VariableReport], cfg: ConfigReport) -> list[Note]:
     """Say when a layout is a problem, and why. This is the point of the report.
 
-    Per-variable findings come first: they name the thing you can change. Only findings
+    Per-variable findings come first: they name the thing you can change. Variables with the
+    same finding share one note, so a dozen arrays laid out alike, or a shifted view of an
+    array already listed, do not repeat the paragraph. Only findings
     live here -- the two facts that hold for every dataset (the budget covers one
     iteration, glibc retains freed slots) are footnotes on the memory block, because a
     "note" that always fires is not a finding and teaches people to skip the section.
@@ -353,7 +363,9 @@ def _notes(variables: dict[str, VariableReport], cfg: ConfigReport) -> list[Note
                     ),
                 )
             )
-        if v["stored_chunks_per_chunk"] == 1:
+        inflight = cfg["max_inflight"] * v["stored_chunk_bytes"]
+        material = inflight >= MATERIAL_INFLIGHT * cfg["cache_budget_bytes"]
+        if v["stored_chunks_per_chunk"] == 1 and material:
             notes.append(
                 Note(
                     code="single-inner-fat-chunk",
@@ -401,7 +413,21 @@ def _notes(variables: dict[str, VariableReport], cfg: ConfigReport) -> list[Note
             )
         )
 
-    return notes + globals_
+    return _grouped(notes) + globals_
+
+
+def _grouped(notes: list[Note]) -> list[Note]:
+    """Merge notes that say the same thing, naming every subject, in first-seen order.
+
+    The message carries the layout's own numbers, so equal text means an equal finding and
+    arrays that differ keep separate notes.
+    """
+    merged: dict[tuple[str, str], Note] = {}
+    for n in notes:
+        seen = merged.setdefault((n["code"], n["message"]), n)
+        if seen is not n:
+            seen["subject"] += f", {n['subject']}"
+    return list(merged.values())
 
 
 def describe(ds: InSituDataset, *, iterations: int = 1) -> DatasetReport:
