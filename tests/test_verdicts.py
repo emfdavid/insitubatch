@@ -56,6 +56,13 @@ def test_every_case_is_recorded():
         assert _measured_limit(case.name) == case.limit, f"{case.name} does not show its limit"
 
 
+def test_the_recording_has_the_timers_there_are_now():
+    """A timer added since would replay as zero. One that changed meaning cannot be caught here."""
+    for case, row in ROWS.items():
+        assert set(row["stats"]["times"]) == set(vars(StageTimes())), f"re-record {case}"
+        assert set(row["stats"]["depths"]) == set(vars(Depths())), f"re-record {case}"
+
+
 @pytest.mark.parametrize("case", SETTLED)
 def test_the_verdict_names_what_halving_showed(case):
     stage, why = bottleneck(_replay(case))

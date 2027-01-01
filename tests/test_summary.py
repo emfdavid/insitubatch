@@ -132,13 +132,33 @@ def _codes(report, subject=None):
     return [n["code"] for n in report["notes"] if subject in (None, n["subject"])]
 
 
-def test_short_gather_run_warns_on_a_square_tile(write_zarr):
-    ds, _ = _dataset(write_zarr, n=64, spc=4, inner=(6, 6), batch_size=4, block_chunks=2)
-    report = ds.describe()
+def _tiled_dataset(tmp_path, **kw):
+    """Square tiles: 8 elements per run, where the whole 16x16 field would be one of 1 KiB."""
+    layout = {"n": 64, "spc": 4, "inner": (16, 16), "inner_chunks": (8, 8), **kw}
+    store, geoms, manifest = _write_tiled(tmp_path, **layout)
+    return InSituDataset(store, manifest, geometries=geoms, batch_size=4, block_chunks=1)
+
+
+def test_short_gather_run_warns_on_a_square_tile(tmp_path):
+    report = _tiled_dataset(tmp_path).describe()
     (note,) = [n for n in report["notes"] if n["code"] == "short-gather-run"]
+    assert "gather costs" in note["message"]
     assert note["severity"] == "warn"
     assert note["subject"] == "t2m"
     assert report["variables"]["t2m"]["gather_run_bytes"] < MIN_GATHER_RUN_BYTES
+
+
+def test_a_short_run_under_a_chunk_transform_is_charged_to_assembly(tmp_path):
+    """The chunk is assembled before gather sees it, so gather copies whole fields."""
+    store, geoms, manifest = _write_tiled(
+        tmp_path, n=64, spc=4, inner=(16, 16), inner_chunks=(8, 8)
+    )
+    ds = InSituDataset(
+        store, manifest, geometries=geoms, batch_size=4, chunk_transforms=[lambda c: c]
+    )
+    (note,) = [n for n in ds.describe()["notes"] if n["code"] == "short-gather-run"]
+    assert "assembling a chunk for chunk_transform" in note["message"]
+    assert "gather costs" not in note["message"]
 
 
 def test_a_long_run_is_not_flagged(write_zarr):
@@ -169,12 +189,12 @@ def test_a_dividing_grid_is_not_called_ragged(tmp_path):
     assert "single-inner-fat-chunk" not in _codes(report)
 
 
-def test_variables_and_views_sharing_a_finding_get_one_note(write_zarr):
+def test_variables_and_views_sharing_a_finding_get_one_note(tmp_path):
     """#96: a layout belongs to the stored array, so a shifted view has no note of its own, and
     arrays laid out alike share one rather than repeating the paragraph per variable."""
-    url, _ = write_zarr(variables=("t2m", "u10"), n=160, spc=4, inner=(6, 6))
-    store = obstore_store(url)
-    geoms = open_geometries(store, ["t2m", "u10"])
+    store, geoms, _ = _write_tiled(
+        tmp_path, n=160, spc=4, inner=(15, 15), inner_chunks=(8, 8), variables=("t2m", "u10")
+    )
     ds = InSituDataset(
         store,
         split_by_chunk(geoms["t2m"]),
@@ -183,10 +203,10 @@ def test_variables_and_views_sharing_a_finding_get_one_note(write_zarr):
         block_chunks=2,
     )
     report = ds.describe()
-    assert _codes(report) == ["short-gather-run", "single-inner-fat-chunk"]
+    assert _codes(report) == ["short-gather-run", "ragged-grid"]
     assert {n["subject"] for n in report["notes"]} == {"t2m, u10, target"}
     text = _render(ds)
-    assert text.count("contiguous run per gather write") == 1
+    assert text.count("contiguous run per write") == 1
     assert "[t2m, u10, target]" in text
 
 
@@ -196,7 +216,9 @@ def test_different_layouts_keep_their_own_notes(tmp_path):
     ensure_local_dir(url)
     group = zarr.open_group(store=obstore_store(url, read_only=False), mode="w")
     for name, side in (("a", 6), ("b", 8)):
-        group.create_array(name, shape=(64, side, side), chunks=(4, side, side), dtype="f4")
+        group.create_array(
+            name, shape=(64, side, side), chunks=(4, side // 2, side // 2), dtype="f4"
+        )
     store = obstore_store(url)
     geoms = open_geometries(store, ["a", "b"])
     ds = InSituDataset(
@@ -212,12 +234,12 @@ def test_coupled_concurrency_is_a_finding_only_when_it_is_material(
     write_zarr, chunks_of_budget, fires
 ):
     """32 reads in flight are a quarter of a 128-chunk budget, and just under of a 129 one."""
-    chunk = 4 * 4 * 4 * 4
+    chunk = 4 * 32 * 32 * 4
     ds, _ = _dataset(
         write_zarr,
-        n=64,
+        n=160,
         spc=4,
-        inner=(4, 4),
+        inner=(32, 32),
         batch_size=4,
         block_chunks=2,
         max_inflight=32,
@@ -226,12 +248,16 @@ def test_coupled_concurrency_is_a_finding_only_when_it_is_material(
     assert ("single-inner-fat-chunk" in _codes(ds.describe())) is fires
 
 
-def test_one_stored_chunk_per_outer_chunk_is_reported_at_any_size(write_zarr):
-    # Small field: still coupled concurrency and memory, so it is still worth saying.
-    ds, _ = _dataset(write_zarr, n=64, spc=4, inner=(4, 4), batch_size=4, block_chunks=2)
+@pytest.mark.parametrize(("width", "fires"), [(512, True), (511, False)])
+def test_coupled_concurrency_is_a_finding_only_when_the_field_can_be_split(
+    write_zarr, width, fires
+):
+    """The advice is to inner-chunk. Half of a 2 KiB field is still a 1 KiB run; half of less
+    would follow this note straight into the short-gather-run one."""
+    ds, _ = _dataset(write_zarr, n=64, spc=4, inner=(width,), batch_size=4, block_chunks=2)
     report = ds.describe()
     assert report["variables"]["t2m"]["stored_chunks_per_chunk"] == 1
-    assert "single-inner-fat-chunk" in _codes(report)
+    assert ("single-inner-fat-chunk" in _codes(report)) is fires
 
 
 def test_block_chunks_widened_is_reported_against_what_was_asked_for(write_zarr):
@@ -243,7 +269,7 @@ def test_block_chunks_widened_is_reported_against_what_was_asked_for(write_zarr)
 
 
 def test_variable_findings_come_before_global_ones(write_zarr):
-    ds, _ = _dataset(write_zarr, n=128, spc=2, inner=(6, 6), batch_size=16, block_chunks=1)
+    ds, _ = _dataset(write_zarr, n=128, spc=2, inner=(32, 32), batch_size=16, block_chunks=1)
     subjects = [n["subject"] for n in ds.describe()["notes"]]
     assert "t2m" in subjects and "config" in subjects
     assert subjects.index("config") > max(i for i, s in enumerate(subjects) if s == "t2m")
@@ -269,6 +295,29 @@ def test_estimated_peak_applies_the_measured_retention_factor(write_zarr):
     )
     assert mem["estimated_peak_bytes"] == int(mem["accounted_bytes"] * ALLOCATOR_RETENTION)
     assert mem["estimated_peak_bytes"] > mem["accounted_bytes"]
+
+
+def test_the_in_flight_row_says_what_limits_it(write_zarr):
+    small = {"n": 64, "spc": 4, "inner": (6, 6), "batch_size": 4, "block_chunks": 2}  # 16 chunks
+    ds, _ = _dataset(write_zarr, **small, max_inflight=16)
+    assert "max_inflight x stored chunk" in _render(ds)
+    ds, _ = _dataset(write_zarr, **small, max_inflight=17)
+    assert "all 16 stored chunks, fewer than max_inflight" in _render(ds)
+
+
+def test_in_flight_memory_fills_the_largest_chunks_first(tmp_path):
+    """Two arrays of 4 chunks, one four times the other, and permits for six of the eight."""
+    url = f"file://{tmp_path}/two.zarr"
+    ensure_local_dir(url)
+    group = zarr.open_group(store=obstore_store(url, read_only=False), mode="w")
+    for name, side in (("small", 8), ("big", 16)):
+        group.create_array(name, shape=(16, side, side), chunks=(4, side, side), dtype="f4")
+    store = obstore_store(url)
+    geoms = open_geometries(store, ["small", "big"])
+    manifest = split_by_chunk(geoms["small"], fractions=(1.0, 0.0, 0.0))
+    ds = InSituDataset(store, manifest, geometries=geoms, batch_size=4, max_inflight=6)
+    big, small = 4 * 16 * 16 * 4, 4 * 8 * 8 * 4
+    assert ds.describe()["memory"]["inflight_bytes"] == 4 * big + 2 * small
 
 
 def test_concurrent_iterations_multiply_residency_only(write_zarr):
@@ -304,14 +353,13 @@ def _render(ds, **kw):
     return buf.getvalue()
 
 
-def test_rendering_carries_the_numbers_and_the_footnotes(write_zarr):
-    ds, _ = _dataset(write_zarr, n=64, spc=4, inner=(6, 6), batch_size=4, block_chunks=2)
-    text = _render(ds)
+def test_rendering_carries_the_numbers_and_the_footnotes(tmp_path):
+    text = _render(_tiled_dataset(tmp_path))
     assert "variables" in text and "t2m" in text
     assert "ESTIMATED" in text
     assert f"accounted x {ALLOCATOR_RETENTION}" in text
     assert "Sized for ONE iteration" in text
-    assert "warnings" in text  # the short gather run on a 6x6 field
+    assert "warnings" in text  # the short gather run on 8x8 tiles
 
 
 def test_the_one_iteration_footnote_goes_away_when_you_asked_for_more(write_zarr):

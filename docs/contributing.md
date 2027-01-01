@@ -155,6 +155,22 @@ who changed nothing. The `latest-deps` workflow runs them weekly and opens an is
 fail. It also runs on pull requests that change `pyproject.toml`, `store.py` or an example's
 `data.py`.
 
+**Changing a runtime timer, or the `limiting_stage` rule?** Pull requests check the rule against
+passes recorded in `tests/data/verdict_replays.json`. They cannot tell whether the timers still
+measure what they did then, so check that on your machine, or by running the `verdict-truth`
+workflow on your branch:
+
+```bash
+uv run python -m bench.verdict_truth
+```
+
+If a timer was added, or now measures something different, re-record the passes. It takes about
+three minutes and wants an otherwise idle machine:
+
+```bash
+uv run python -m bench.verdict_truth --record tests/data/verdict_replays.json
+```
+
 **One framework per environment.** This is the single most common way a new contributor's
 run breaks, and it is not an insitubatch limitation. torch, JAX and TensorFlow cannot
 coexist in one Python process — together they load duplicate OpenMP / XLA / protobuf

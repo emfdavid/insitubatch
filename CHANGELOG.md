@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **`describe()` gave advice some layouts could not follow. Resolves #108.**
+  - The short-gather warning told a scalar or a 10-value vector to use full-width slabs. It now
+    appears only when the field is split into several stored chunks. With a `chunk_transform` it
+    names chunk assembly, which is where the cost lands, instead of gather.
+  - The "one stored chunk per outer chunk" note told a field of any size to split. Under 2 KiB
+    that only earned the short-gather warning instead, so it is no longer given there.
+  - In-flight memory was `max_inflight` stored chunks even when fewer exist: 512 MiB for an
+    array of ten 1 MiB chunks. It is now capped at the chunks there are, which also lowers the
+    estimated peak for small stores.
+
 - **`limiting_stage` named the wrong stage for four more kinds of pass. First half of #108.** A
   `batch_transform` that waits (I/O, or threads of its own) was not timed at all, so the store
   was blamed. A `chunk_transform` that waits was missed the same way. Decode time was summed

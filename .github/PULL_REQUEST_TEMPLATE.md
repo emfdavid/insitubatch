@@ -37,5 +37,8 @@
       GIL-releasing chunk transforms, no dask / no reshard / no `xr.DataArray`)
 - [ ] Touches `ChunkPool`, the scheduler, or cross-thread readiness → the free-threaded
       (3.14t) run passes
+- [ ] Changes a runtime timer or the `limiting_stage` rule → `uv run python -m
+      bench.verdict_truth` passes, and if a timer now measures something different,
+      `tests/data/verdict_replays.json` is re-recorded (same command, `--record` and that path)
 - [ ] Performance claim? The hardware (incl. vCPU count), store, chunk geometry, loader
       config, **and a control run** are in the description above

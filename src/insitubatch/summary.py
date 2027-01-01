@@ -20,6 +20,7 @@ different number from the one the engine uses would be worse than no report.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import TYPE_CHECKING, Literal, TextIO, TypedDict
 
 import numpy as np
@@ -333,19 +334,27 @@ def _notes(variables: dict[str, VariableReport], cfg: ConfigReport) -> list[Note
     globals_: list[Note] = []
 
     for label, v in variables.items():
-        if v["gather_run_bytes"] < MIN_GATHER_RUN_BYTES:
+        field_bytes = v["stored_chunk_bytes"] // v["sample_chunk_size"]  # one sample's share
+        # A chunk spanning the whole field is already one run, however short: a scalar or a
+        # small vector has no layout that would lengthen it.
+        if v["stored_chunks_per_chunk"] > 1 and v["gather_run_bytes"] < MIN_GATHER_RUN_BYTES:
+            where = (
+                "assembling a chunk for chunk_transform, on the decode pool, costs more"
+                if cfg["assembles"]
+                else "gather costs 1.8-2.2x"
+            )
             notes.append(
                 Note(
                     code="short-gather-run",
                     severity="warn",
                     subject=label,
                     message=(
-                        f"{_bytes(v['gather_run_bytes'])} contiguous run per gather write "
+                        f"{_bytes(v['gather_run_bytes'])} contiguous run per write "
                         f"(inner chunks {v['inner_chunks']} of {v['inner_shape']}). Below "
-                        f"~{_bytes(MIN_GATHER_RUN_BYTES)}, gather costs 1.8-2.2x. The run is "
-                        "set by the INNERMOST extent, so full-width slabs (1, k, W) give long "
-                        "runs "
-                        "and fewer decode tasks; square tiles lose on both."
+                        f"~{_bytes(MIN_GATHER_RUN_BYTES)}, {where}. The run is set by the "
+                        "INNERMOST extents, so chunks that span the last axis, then the one "
+                        "before it, give long runs and fewer decode tasks; square tiles lose "
+                        "on both."
                     ),
                 )
             )
@@ -363,9 +372,11 @@ def _notes(variables: dict[str, VariableReport], cfg: ConfigReport) -> list[Note
                     ),
                 )
             )
-        inflight = cfg["max_inflight"] * v["stored_chunk_bytes"]
+        inflight = _inflight_bytes([v], cfg["max_inflight"])
         material = inflight >= MATERIAL_INFLIGHT * cfg["cache_budget_bytes"]
-        if v["stored_chunks_per_chunk"] == 1 and material:
+        # Halving a field smaller than this would trade the note for a short-gather-run one.
+        splittable = field_bytes >= 2 * MIN_GATHER_RUN_BYTES
+        if v["stored_chunks_per_chunk"] == 1 and material and splittable:
             notes.append(
                 Note(
                     code="single-inner-fat-chunk",
@@ -414,6 +425,24 @@ def _notes(variables: dict[str, VariableReport], cfg: ConfigReport) -> list[Note
         )
 
     return _grouped(notes) + globals_
+
+
+def _inflight_bytes(variables: Iterable[VariableReport], max_inflight: int) -> int:
+    """The most the reads in flight can hold: every permit on the largest stored chunks.
+
+    There can be fewer chunks than permits, and views of one array read the same chunks.
+    """
+    arrays = {v["path"]: (v["stored_chunk_bytes"], _stored_chunks(v)) for v in variables}
+    total, permits = 0, max_inflight
+    for size, count in sorted(arrays.values(), reverse=True):
+        taken = min(permits, count)
+        total += taken * size
+        permits -= taken
+    return total
+
+
+def _stored_chunks(v: VariableReport) -> int:
+    return v["n_chunks"] * v["stored_chunks_per_chunk"]
 
 
 def _grouped(notes: list[Note]) -> list[Note]:
@@ -482,7 +511,7 @@ def describe(ds: InSituDataset, *, iterations: int = 1) -> DatasetReport:
         assembles=assembles,
         releases_spill=ds.reread_spill,
     )
-    inflight = cfg["max_inflight"] * max(v["stored_chunk_bytes"] for v in variables.values())
+    inflight = _inflight_bytes(variables.values(), cfg["max_inflight"])
     batch_bytes = sum(
         int(np.prod(ds._out_geometries[label].inner_shape, dtype=np.int64))
         * ds._out_geometries[label].dtype.itemsize
@@ -610,7 +639,13 @@ def print_summary(report: DatasetReport, file: TextIO | None = None) -> None:
     out.append("")
     out.append(f"memory, accounted, for {mem['iterations']} concurrent iteration(s)")
     out.append(f"  residency   {_bytes(mem['residency_bytes']):>12}   budget{auto}")
-    out.append(f"  in flight   {_bytes(mem['inflight_bytes']):>12}   max_inflight x stored chunk")
+    chunks = sum({v["path"]: _stored_chunks(v) for v in report["variables"].values()}.values())
+    held = (
+        "max_inflight x stored chunk"
+        if chunks >= cfg["max_inflight"]
+        else f"all {chunks} stored chunks, fewer than max_inflight"
+    )
+    out.append(f"  in flight   {_bytes(mem['inflight_bytes']):>12}   {held}")
     out.append(f"  batch queue {_bytes(mem['queue_bytes']):>12}   (prefetch_depth + 1) x batch")
     if mem["scratch_bytes"]:
         out.append(f"  scratch     {_bytes(mem['scratch_bytes']):>12}   chunk_transform assembly")
